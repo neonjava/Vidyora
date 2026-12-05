@@ -1,0 +1,884 @@
+"""FastAPI Application & Backend Execution Inspector for the Intelligent Library Management System."""
+
+from __future__ import annotations
+
+import time
+import uuid
+from collections import deque
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Deque, Dict, List
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy import inspect, text
+from sqlalchemy.orm import Session
+
+from backend.database import (
+    ApiExecutionLog,
+    Book,
+    Borrowing,
+    Category,
+    Reservation,
+    SessionLocal,
+    Student,
+    engine,
+    get_db,
+    init_db,
+)
+from backend.engines import (
+    unit1_logic,
+    unit2_combinatorics,
+    unit3_relations,
+    unit4_recurrence,
+    unit5_graphs,
+    unit6_optimization,
+)
+from backend.schemas import (
+    CombinatoricsRequest,
+    GraphRequest,
+    LibraryActionRequest,
+    LogicEvalRequest,
+    LoginRequest,
+    OptimizationRequest,
+    RecurrenceRequest,
+    RelationsRequest,
+    ReturnActionRequest,
+)
+
+FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+TRACE_BUFFER: Deque[Dict[str, Any]] = deque(maxlen=40)
+ACTIVE_SESSIONS: Dict[str, Dict[str, Any]] = {}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    yield
+
+
+app = FastAPI(
+    title="Intelligent Library Management System (UE25CS2301 PBL)",
+    description="Mathematical Modelling & AI-Based Optimization Prototype with Live Backend Execution Inspector",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+
+def _record_trace(
+    method: str,
+    path: str,
+    module: str,
+    handler: str,
+    start_ts: float,
+    stages: List[Dict[str, str]],
+    sql_ops: List[str],
+    request_payload: Any,
+    status_code: int = 200,
+    db: Session | None = None,
+) -> Dict[str, Any]:
+    latency_ms = max(1, int(round((time.perf_counter() - start_ts) * 1000)))
+    trace_id = uuid.uuid4().hex[:10]
+    now = datetime.now(timezone.utc)
+    trace = {
+        "trace_id": trace_id,
+        "timestamp": now.isoformat(),
+        "method": method,
+        "path": path,
+        "module": module,
+        "handler": handler,
+        "status_code": status_code,
+        "latency_ms": latency_ms,
+        "pipeline_stages": stages,
+        "sql_operations": sql_ops,
+        "request_payload": request_payload,
+    }
+    TRACE_BUFFER.appendleft(trace)
+
+    # Persist lightweight audit entry in SQLite without disturbing caller's transaction
+    try:
+        log_db = SessionLocal()
+        log_db.add(
+            ApiExecutionLog(
+                timestamp=now,
+                method=method,
+                path=path,
+                module=module,
+                status_code=status_code,
+                latency_ms=latency_ms,
+                pipeline_summary=" → ".join(s["stage"] for s in stages),
+            )
+        )
+        log_db.commit()
+        log_db.close()
+    except Exception:
+        pass
+    return trace
+
+
+def _serialize_overview(db: Session) -> Dict[str, Any]:
+    students = db.query(Student).order_by(Student.id).all()
+    categories = db.query(Category).order_by(Category.access_tier, Category.id).all()
+    books = db.query(Book).order_by(Book.id).all()
+    borrowings = db.query(Borrowing).order_by(Borrowing.id.desc()).all()
+    reservations = db.query(Reservation).order_by(Reservation.book_id, Reservation.priority_rank).all()
+
+    student_lookup = {s.id: s for s in students}
+    book_lookup = {b.id: b for b in books}
+
+    active_counts: Dict[int, int] = {}
+    for br in borrowings:
+        if br.status in {"ACTIVE", "OVERDUE"}:
+            active_counts[br.student_id] = active_counts.get(br.student_id, 0) + 1
+
+    student_list = [
+        {
+            "id": s.id,
+            "usn": s.usn,
+            "card_id": s.card_id,
+            "name": s.name,
+            "department": s.department,
+            "semester": s.semester,
+            "is_eligible": s.is_eligible,
+            "has_overdue": s.has_overdue,
+            "overdue_days": s.overdue_days,
+            "borrow_limit": s.borrow_limit,
+            "active_borrowed": active_counts.get(s.id, 0),
+        }
+        for s in students
+    ]
+
+    book_list = [
+        {
+            "id": b.id,
+            "isbn": b.isbn,
+            "title": b.title,
+            "author": b.author,
+            "category_code": b.category_code,
+            "section": b.section,
+            "total_copies": b.total_copies,
+            "available_copies": b.available_copies,
+            "demand_score": b.demand_score,
+            "priority_level": b.priority_level,
+        }
+        for b in books
+    ]
+
+    category_list = [
+        {
+            "id": c.id,
+            "code": c.code,
+            "name": c.name,
+            "parent_code": c.parent_code,
+            "access_tier": c.access_tier,
+            "section": c.section,
+        }
+        for c in categories
+    ]
+
+    borrowing_list = [
+        {
+            "id": br.id,
+            "student_id": br.student_id,
+            "student_name": student_lookup[br.student_id].name if br.student_id in student_lookup else "",
+            "student_usn": student_lookup[br.student_id].usn if br.student_id in student_lookup else "",
+            "book_id": br.book_id,
+            "book_title": book_lookup[br.book_id].title if br.book_id in book_lookup else "",
+            "issued_at": br.issued_at.isoformat(),
+            "due_at": br.due_at.isoformat(),
+            "returned_at": br.returned_at.isoformat() if br.returned_at else None,
+            "status": br.status,
+        }
+        for br in borrowings
+    ]
+
+    reservation_list = [
+        {
+            "id": rs.id,
+            "student_id": rs.student_id,
+            "student_name": student_lookup[rs.student_id].name if rs.student_id in student_lookup else "",
+            "student_usn": student_lookup[rs.student_id].usn if rs.student_id in student_lookup else "",
+            "book_id": rs.book_id,
+            "book_title": book_lookup[rs.book_id].title if rs.book_id in book_lookup else "",
+            "reserved_at": rs.reserved_at.isoformat(),
+            "priority_rank": rs.priority_rank,
+            "status": rs.status,
+        }
+        for rs in reservations
+    ]
+
+    return {
+        "kpis": {
+            "total_students": len(student_list),
+            "total_titles": len(book_list),
+            "total_copies": sum(b.total_copies for b in books),
+            "available_copies": sum(b.available_copies for b in books),
+            "active_borrowings": sum(1 for br in borrowings if br.status in {"ACTIVE", "OVERDUE"}),
+            "overdue_borrowings": sum(1 for br in borrowings if br.status == "OVERDUE"),
+            "waiting_reservations": sum(1 for rs in reservations if rs.status == "WAITING"),
+        },
+        "students": student_list,
+        "categories": category_list,
+        "books": book_list,
+        "borrowings": borrowing_list,
+        "reservations": reservation_list,
+    }
+
+
+@app.post("/api/auth/login")
+def login(req: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    uname = req.username.strip()
+    pwd = req.password.strip()
+
+    user_info: Dict[str, Any] | None = None
+    if uname.lower() in {"librarian", "admin"} and pwd == "lib123":
+        user_info = {"username": uname.lower(), "name": "Chief Librarian", "role": "LIBRARIAN"}
+    else:
+        student = db.query(Student).filter(Student.usn.ilike(uname)).first()
+        if student and pwd == "student123":
+            user_info = {
+                "username": student.usn,
+                "name": student.name,
+                "role": "STUDENT",
+                "student_id": student.id,
+            }
+
+    if not user_info:
+        raise HTTPException(status_code=401, detail="Invalid username or password")
+
+    token = uuid.uuid4().hex
+    ACTIVE_SESSIONS[token] = user_info
+    return {"token": token, "user": user_info}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request) -> Dict[str, Any]:
+    auth = request.headers.get("Authorization", "")
+    token = auth.replace("Bearer ", "").strip()
+    ACTIVE_SESSIONS.pop(token, None)
+    return {"success": True}
+
+
+@app.get("/api/auth/me")
+def get_me(request: Request) -> Dict[str, Any]:
+    auth = request.headers.get("Authorization", "")
+    token = auth.replace("Bearer ", "").strip()
+    user = ACTIVE_SESSIONS.get(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    return {"user": user}
+
+
+@app.get("/api/library/overview")
+def get_library_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    data = _serialize_overview(db)
+    trace = _record_trace(
+        method="GET",
+        path="/api/library/overview",
+        module="Core Library State",
+        handler="backend.main.get_library_overview",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. FastAPI Router", "detail": "Matched GET /api/library/overview"},
+            {"stage": "2. SQLite ORM Queries", "detail": "Loaded students, books, categories, borrowings, reservations"},
+            {"stage": "3. Aggregation", "detail": "Computed live KPIs & active borrow counts per student"},
+            {"stage": "4. JSON Serialization", "detail": "Serialized 5 relational tables into JSON payload"},
+        ],
+        sql_ops=[
+            "SELECT * FROM students ORDER BY id;",
+            "SELECT * FROM categories ORDER BY access_tier, id;",
+            "SELECT * FROM books ORDER BY id;",
+            "SELECT * FROM borrowings ORDER BY id DESC;",
+            "SELECT * FROM reservations ORDER BY book_id, priority_rank;",
+        ],
+        request_payload={},
+    )
+    data["_backend_trace"] = trace
+    return data
+
+
+@app.post("/api/library/issue")
+def issue_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    book = db.query(Book).filter(Book.id == req.book_id).first()
+    if not student or not book:
+        raise HTTPException(status_code=404, detail="Student or Book not found")
+
+    active_count = (
+        db.query(Borrowing)
+        .filter(Borrowing.student_id == student.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
+        .count()
+    )
+    already_has_book = (
+        db.query(Borrowing)
+        .filter(
+            Borrowing.student_id == student.id,
+            Borrowing.book_id == book.id,
+            Borrowing.status.in_(["ACTIVE", "OVERDUE"]),
+        )
+        .first()
+        is not None
+    )
+    waiting_others = (
+        db.query(Reservation)
+        .filter(
+            Reservation.book_id == book.id,
+            Reservation.status == "WAITING",
+            Reservation.student_id != student.id,
+        )
+        .order_by(Reservation.priority_rank)
+        .all()
+    )
+    own_res = (
+        db.query(Reservation)
+        .filter(
+            Reservation.book_id == book.id,
+            Reservation.student_id == student.id,
+            Reservation.status == "WAITING",
+        )
+        .first()
+    )
+
+    p_val = student.is_eligible and (active_count < student.borrow_limit) and (not already_has_book)
+    q_val = book.available_copies > 0
+    r_val = student.has_overdue
+    # S is True if another student holds a higher-priority waiting reservation
+    s_val = len(waiting_others) > 0 and (own_res is None or waiting_others[0].priority_rank < own_res.priority_rank)
+
+    logic_result = unit1_logic.evaluate_rules(p=p_val, q=q_val, r=r_val, s=s_val, action="ISSUE")
+
+    sql_ops = [
+        f"SELECT * FROM students WHERE id = {student.id};",
+        f"SELECT * FROM books WHERE id = {book.id};",
+        f"SELECT COUNT(*) FROM borrowings WHERE student_id = {student.id} AND status IN ('ACTIVE','OVERDUE');",
+        f"SELECT * FROM reservations WHERE book_id = {book.id} AND status = 'WAITING';",
+    ]
+
+    issued = False
+    message = ""
+    if logic_result["decisions"]["can_issue"]:
+        now = datetime.now(timezone.utc)
+        db.add(
+            Borrowing(
+                student_id=student.id,
+                book_id=book.id,
+                issued_at=now,
+                due_at=now + timedelta(days=14),
+                status="ACTIVE",
+            )
+        )
+        book.available_copies -= 1
+        if own_res is not None:
+            own_res.status = "FULFILLED"
+        db.commit()
+        issued = True
+        message = f"Issued '{book.title}' to {student.name} ({student.usn}) via Unit 1 Modus Ponens verification."
+        sql_ops.extend([
+            f"INSERT INTO borrowings (student_id, book_id, status) VALUES ({student.id}, {book.id}, 'ACTIVE');",
+            f"UPDATE books SET available_copies = {book.available_copies} WHERE id = {book.id};",
+        ])
+    else:
+        reasons = []
+        if already_has_book:
+            reasons.append("student already holds an active copy")
+        if not student.is_eligible:
+            reasons.append("student card is marked ineligible")
+        if active_count >= student.borrow_limit:
+            reasons.append(f"borrow limit reached ({active_count}/{student.borrow_limit})")
+        if r_val:
+            reasons.append(f"student has overdue penalty ({student.overdue_days} days)")
+        if not q_val:
+            reasons.append("0 copies available")
+        if s_val:
+            reasons.append("another student is ahead in reservation queue")
+        message = "Issue denied by Unit 1 Logic Engine: " + "; ".join(reasons) + "."
+
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/issue",
+        module="Library Operations + Unit 1 Logic",
+        handler="backend.main.issue_book",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic Validation", "detail": f"Validated student_id={req.student_id}, book_id={req.book_id}"},
+            {"stage": "2. SQLite State Fetch", "detail": f"Loaded {student.usn} (active={active_count}/{student.borrow_limit}, overdue={r_val}) & '{book.title}' (avail={book.available_copies})"},
+            {"stage": "3. Unit 1 Logic Engine", "detail": f"Evaluated P={p_val}, Q={q_val}, R={r_val}, S={s_val} -> {logic_result['decisions']['final_decision']}"},
+            {"stage": "4. ACID Transaction", "detail": "Committed Borrowing + Inventory decrement" if issued else "Read-only rollback (no mutation)"},
+        ],
+        sql_ops=sql_ops,
+        request_payload=req.model_dump(),
+    )
+    return {
+        "success": issued,
+        "message": message,
+        "logic_evaluation": logic_result,
+        "overview": overview,
+        "_backend_trace": trace,
+    }
+
+
+@app.post("/api/library/return")
+def return_book(req: ReturnActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    borrowing = db.query(Borrowing).filter(Borrowing.id == req.borrowing_id).first()
+    if not borrowing:
+        raise HTTPException(status_code=404, detail="Borrowing record not found")
+    if borrowing.status == "RETURNED":
+        raise HTTPException(status_code=400, detail="Book already returned")
+
+    student = db.query(Student).filter(Student.id == borrowing.student_id).first()
+    book = db.query(Book).filter(Book.id == borrowing.book_id).first()
+
+    now = datetime.now(timezone.utc)
+    borrowing.status = "RETURNED"
+    borrowing.returned_at = now
+    if book:
+        book.available_copies = min(book.total_copies, book.available_copies + 1)
+
+    db.flush()
+
+    # Check if student still has any other OVERDUE loans
+    remaining_overdue = (
+        db.query(Borrowing)
+        .filter(Borrowing.student_id == borrowing.student_id, Borrowing.status == "OVERDUE")
+        .count()
+    )
+    if student and remaining_overdue == 0:
+        student.has_overdue = False
+        student.overdue_days = 0
+
+    next_res = (
+        db.query(Reservation)
+        .filter(Reservation.book_id == borrowing.book_id, Reservation.status == "WAITING")
+        .order_by(Reservation.priority_rank)
+        .first()
+    )
+    db.commit()
+
+    logic_result = unit1_logic.evaluate_rules(p=True, q=True, r=False, s=bool(next_res), action="RETURN")
+    overview = _serialize_overview(db)
+
+    res_note = ""
+    if next_res:
+        waiter = db.query(Student).filter(Student.id == next_res.student_id).first()
+        if waiter:
+            res_note = f" Waitlist Rank #1 ({waiter.name}) can now be issued this copy."
+
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/return",
+        module="Library Operations + Unit 1 Logic",
+        handler="backend.main.return_book",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic Validation", "detail": f"Validated borrowing_id={req.borrowing_id}"},
+            {"stage": "2. Return Mutation", "detail": f"Marked borrowing #{borrowing.id} RETURNED; book available_copies={book.available_copies if book else '?'}"},
+            {"stage": "3. Overdue & Queue Check", "detail": f"Remaining overdue loans={remaining_overdue}; next reservation={'Yes' if next_res else 'None'}"},
+            {"stage": "4. SQLite Commit", "detail": "Committed return & inventory update"},
+        ],
+        sql_ops=[
+            f"UPDATE borrowings SET status='RETURNED' WHERE id={borrowing.id};",
+            f"UPDATE books SET available_copies={book.available_copies if book else 0} WHERE id={borrowing.book_id};",
+            f"SELECT COUNT(*) FROM borrowings WHERE student_id={borrowing.student_id} AND status='OVERDUE';",
+        ],
+        request_payload=req.model_dump(),
+    )
+    return {
+        "success": True,
+        "message": f"Returned '{book.title if book else 'Book'}'.{res_note}",
+        "logic_evaluation": logic_result,
+        "overview": overview,
+        "_backend_trace": trace,
+    }
+
+
+@app.post("/api/library/reserve")
+def reserve_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    student = db.query(Student).filter(Student.id == req.student_id).first()
+    book = db.query(Book).filter(Book.id == req.book_id).first()
+    if not student or not book:
+        raise HTTPException(status_code=404, detail="Student or Book not found")
+
+    existing = (
+        db.query(Reservation)
+        .filter(
+            Reservation.student_id == student.id,
+            Reservation.book_id == book.id,
+            Reservation.status == "WAITING",
+        )
+        .first()
+    )
+    active_count = (
+        db.query(Borrowing)
+        .filter(Borrowing.student_id == student.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
+        .count()
+    )
+    waiting_count = (
+        db.query(Reservation)
+        .filter(Reservation.book_id == book.id, Reservation.status == "WAITING")
+        .count()
+    )
+
+    p_val = student.is_eligible and (active_count < student.borrow_limit) and (existing is None)
+    q_val = book.available_copies > 0
+    r_val = student.has_overdue
+    s_val = waiting_count > 0
+
+    logic_result = unit1_logic.evaluate_rules(p=p_val, q=q_val, r=r_val, s=s_val, action="RESERVE")
+    reserved = False
+    if logic_result["decisions"]["can_reserve"]:
+        new_rank = waiting_count + 1
+        db.add(
+            Reservation(
+                student_id=student.id,
+                book_id=book.id,
+                reserved_at=datetime.now(timezone.utc),
+                priority_rank=new_rank,
+                status="WAITING",
+            )
+        )
+        db.commit()
+        reserved = True
+        msg = f"Reserved '{book.title}' for {student.name} at Queue Rank #{new_rank}."
+    else:
+        msg = (
+            "Reservation denied: student already in queue."
+            if existing
+            else f"Reservation not approved: {logic_result['decisions']['final_decision']}."
+        )
+
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/reserve",
+        module="Library Operations + Unit 1 Logic",
+        handler="backend.main.reserve_book",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic Validation", "detail": f"student_id={req.student_id}, book_id={req.book_id}"},
+            {"stage": "2. Queue & Eligibility Query", "detail": f"existing={bool(existing)}, queue_len={waiting_count}"},
+            {"stage": "3. Unit 1 Reserve Rule", "detail": f"(P ∧ ¬R) ∧ (¬Q ∨ S) => {logic_result['decisions']['can_reserve']}"},
+            {"stage": "4. SQLite Transaction", "detail": "Inserted Reservation row" if reserved else "No mutation"},
+        ],
+        sql_ops=[
+            f"SELECT * FROM reservations WHERE book_id={book.id} AND status='WAITING';",
+            *(
+                [f"INSERT INTO reservations (student_id, book_id, priority_rank) VALUES ({student.id}, {book.id}, {waiting_count + 1});"]
+                if reserved
+                else []
+            ),
+        ],
+        request_payload=req.model_dump(),
+    )
+    return {
+        "success": reserved,
+        "message": msg,
+        "logic_evaluation": logic_result,
+        "overview": overview,
+        "_backend_trace": trace,
+    }
+
+
+@app.post("/api/library/reset")
+def reset_library_data(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    init_db(force_reseed=True)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/reset",
+        module="Core Library State",
+        handler="backend.main.reset_library_data",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Truncate Tables", "detail": "Cleared borrowings, reservations, books, categories, students"},
+            {"stage": "2. Seed Dataset", "detail": "Re-inserted 6 students, 7 categories, 8 books, 7 borrowings, 2 reservations"},
+        ],
+        sql_ops=["DELETE FROM reservations, borrowings, books, categories, students;", "INSERT INTO ... (seed data);"],
+        request_payload={},
+    )
+    return {"success": True, "message": "Library dataset reset to clean initial state.", "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/units/1-logic")
+def run_unit1_logic(req: LogicEvalRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = unit1_logic.evaluate_rules(req.P, req.Q, req.R, req.S, req.action)
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/1-logic",
+        module="Unit 1: Propositional Logic",
+        handler="backend.engines.unit1_logic.evaluate_rules",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic Validation", "detail": f"P={req.P}, Q={req.Q}, R={req.R}, S={req.S}, action={req.action}"},
+            {"stage": "2. Logic Simplification", "detail": "Applied De Morgan's & Double Negation Laws"},
+            {"stage": "3. Inference Engine", "detail": "Executed Modus Ponens / Modus Tollens proof trace"},
+            {"stage": "4. Truth Table Generator", "detail": "Evaluated all 2^4 = 16 boolean combinations & verified tautology"},
+        ],
+        sql_ops=["Pure stateless computation (no SQL write)"],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.post("/api/units/2-combinatorics")
+def run_unit2_combinatorics(req: CombinatoricsRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = unit2_combinatorics.compute_counting(
+        n_books=req.n_books,
+        r_select=req.r_select,
+        dept_counts=req.dept_counts,
+        n_bins=req.n_bins,
+        r_copies=req.r_copies,
+        binomial_n=req.binomial_n,
+        binomial_a=req.binomial_a,
+        binomial_b=req.binomial_b,
+        induction_n=req.induction_n,
+        induction_formula=req.induction_formula,
+        overdue_days_sample=req.overdue_days_sample,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/2-combinatorics",
+        module="Unit 2: Counting & Induction",
+        handler="backend.engines.unit2_combinatorics.compute_counting",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Counting Rules", "detail": f"Computed Sum/Product rules, P({req.n_books},{req.r_select}), C({req.n_books},{req.r_select})"},
+            {"stage": "2. Stars & Bars + Binomial", "detail": f"Computed C(n+r-1,r) & (a+b)^{req.binomial_n} terms"},
+            {"stage": "3. Induction & WOP", "detail": f"Verified induction formula '{req.induction_formula}' up to n={req.induction_n} & WOP least element"},
+        ],
+        sql_ops=["Pure combinatorial computation"],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.post("/api/units/3-relations")
+def run_unit3_relations(req: RelationsRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    overview = _serialize_overview(db)
+    res = unit3_relations.analyze_relations_and_functions(
+        students=overview["students"],
+        books=overview["books"],
+        categories=overview["categories"],
+        borrowings=overview["borrowings"],
+        relation_mode=req.relation_mode,
+        pigeon_students=req.pigeon_students,
+        pigeon_resources=req.pigeon_resources,
+        custom_student_id=req.custom_student_id,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/3-relations",
+        module="Unit 3: Relations & Functions",
+        handler="backend.engines.unit3_relations.analyze_relations_and_functions",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. SQLite Snapshot", "detail": f"Fetched {len(overview['students'])} students, {len(overview['books'])} books, {len(overview['categories'])} categories"},
+            {"stage": "2. Function & Pigeon-hole", "detail": "Checked bijectivity of USN↔CardID, g∘f composition & ⌈N/M⌉ collisions"},
+            {"stage": "3. Zero-One Matrix & Properties", "detail": f"Built {len(overview['students'])}×{len(overview['students'])} matrix for '{req.relation_mode}' & computed M²"},
+            {"stage": "4. Poset Transitive Reduction", "detail": "Computed Floyd-Warshall closure & minimal Hasse covering edges"},
+        ],
+        sql_ops=[
+            "SELECT * FROM students;",
+            "SELECT * FROM books;",
+            "SELECT * FROM categories;",
+            "SELECT * FROM borrowings;",
+        ],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.post("/api/units/4-recurrence")
+def run_unit4_recurrence(req: RecurrenceRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = unit4_recurrence.compute_recurrence_suite(
+        first_a0=req.first_a0,
+        first_c=req.first_c,
+        first_d=req.first_d,
+        second_c1=req.second_c1,
+        second_c2=req.second_c2,
+        second_a0=req.second_a0,
+        second_a1=req.second_a1,
+        periods=req.periods,
+        catalog_size=req.catalog_size,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/4-recurrence",
+        module="Unit 4: Recurrence Relations",
+        handler="backend.engines.unit4_recurrence.compute_recurrence_suite",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. 1st-Order Solver", "detail": f"Solved a_n={req.first_c}a_{{n-1}}+{req.first_d} via iteration & closed form"},
+            {"stage": "2. Characteristic Equation", "detail": f"Solved r²-({req.second_c1})r-({req.second_c2})=0 ({res['second_order_demand']['root_type']})"},
+            {"stage": "3. Search Complexity", "detail": f"Simulated T(n)=T(⌊n/2⌋)+1 for catalog_size={req.catalog_size}"},
+        ],
+        sql_ops=["Pure recurrence computation"],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.post("/api/units/5-graphs")
+def run_unit5_graphs(req: GraphRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    overview = _serialize_overview(db)
+    res = unit5_graphs.analyze_graph_suite(
+        source=req.source,
+        target=req.target,
+        subgraph_cluster=req.subgraph_cluster,
+        huffman_message=req.huffman_message,
+        borrowings=overview["borrowings"],
+        students=overview["students"],
+        books=overview["books"],
+    )
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/5-graphs",
+        module="Unit 5: Graph Theory & Coding",
+        handler="backend.engines.unit5_graphs.analyze_graph_suite",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. BFS & Shortest Paths", "detail": f"Computed shortest path {req.source}→{req.target} & 8×8 distance matrix"},
+            {"stage": "2. Tarjan's DFS", "detail": "Extracted biconnected blocks, cut-points, bridges, Block Graph & Cut-Point Graph"},
+            {"stage": "3. Isomorphism & Huffman", "detail": f"Checked P4 self-complementarity & built Huffman tree for '{req.huffman_message}'"},
+        ],
+        sql_ops=["SELECT * FROM students, books, borrowings (context snapshot)"],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.post("/api/units/6-optimization")
+def run_unit6_optimization(req: OptimizationRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = unit6_optimization.run_optimization_suite(
+        a=req.a,
+        b=req.b,
+        c=req.c,
+        x0=req.x0,
+        y0=req.y0,
+        eval_x=req.eval_x,
+        eval_y=req.eval_y,
+        learning_rates=req.learning_rates,
+        iterations=req.iterations,
+        budget=req.budget,
+        price_x=req.price_x,
+        price_y=req.price_y,
+        alpha=req.alpha,
+        beta=req.beta,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="POST",
+        path="/api/units/6-optimization",
+        module="Unit 6: AI & Optimization",
+        handler="backend.engines.unit6_optimization.run_optimization_suite",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Partial Derivatives & Hessian", "detail": f"Computed ∇L({req.eval_x},{req.eval_y}), det(H), & eigenvalues -> {res['hessian_and_convexity']['classification']}"},
+            {"stage": "2. Lagrange Multipliers", "detail": f"Solved constrained U(x,y) s.t. {req.price_x}x+{req.price_y}y={req.budget} -> λ*={res['lagrange_multipliers']['lambda_shadow_price']}"},
+            {"stage": "3. Gradient Descent Sweep", "detail": f"Simulated {len(req.learning_rates)} learning rates over {req.iterations} iterations"},
+        ],
+        sql_ops=["Pure multivariable optimization computation"],
+        request_payload=req.model_dump(),
+    )
+    return res
+
+
+@app.get("/api/backend/architecture")
+def get_backend_architecture(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    inspector = inspect(engine)
+    tables_info = []
+    for tbl in inspector.get_table_names():
+        cols = [{"name": col["name"], "type": str(col["type"])} for col in inspector.get_columns(tbl)]
+        cnt = db.execute(text(f"SELECT COUNT(*) FROM {tbl}")).scalar() or 0
+        tables_info.append({"table": tbl, "row_count": cnt, "columns": cols})
+
+    routes_info = [
+        {"method": list(r.methods - {"HEAD", "OPTIONS"})[0], "path": r.path, "name": r.name}
+        for r in app.routes
+        if hasattr(r, "methods") and r.path.startswith("/api/")
+    ]
+
+    data = {
+        "framework": "FastAPI 0.115 + Uvicorn ASGI + SQLAlchemy 2.0 + SQLite",
+        "request_lifecycle": [
+            {"step": 1, "layer": "Browser Client (Fetch API)", "role": "Sends JSON HTTP request from interactive UI widgets"},
+            {"step": 2, "layer": "Uvicorn ASGI + FastAPI Router", "role": "Routes HTTP method/path & injects SQLAlchemy Session dependency"},
+            {"step": 3, "layer": "Pydantic v2 Schema Validator", "role": "Enforces types, bounds & invariants; rejects invalid input with 422"},
+            {"step": 4, "layer": "Mathematical Engine Layer (Units 1–6)", "role": "Executes deterministic logic, combinatorics, matrices, recurrences, Tarjan/Huffman graphs & gradient/Hessian optimization"},
+            {"step": 5, "layer": "SQLite ACID Persistence + Audit Log", "role": "Commits relational mutations (students, books, borrowings, reservations) & logs execution trace"},
+            {"step": 6, "layer": "JSON + _backend_trace Response", "role": "Returns domain results + internal execution trace for live inspection"},
+        ],
+        "engines": [
+            {"unit": "Unit 1", "file": "backend/engines/unit1_logic.py", "capabilities": "Propositional rules, De Morgan simplification, Modus Ponens/Tollens, 16-row truth table"},
+            {"unit": "Unit 2", "file": "backend/engines/unit2_combinatorics.py", "capabilities": "Sum/Product rules, P(n,r), C(n,r), Stars & Bars, Binomial, Induction, Well Ordering Principle"},
+            {"unit": "Unit 3", "file": "backend/engines/unit3_relations.py", "capabilities": "Cartesian products, Bijections/Composition/Inverse, Pigeon-hole, 0-1 matrices, Hasse diagram, Partitions"},
+            {"unit": "Unit 4", "file": "backend/engines/unit4_recurrence.py", "capabilities": "1st-order & 2nd-order recurrences, Characteristic eq (distinct/repeated/complex), Binary search T(n)"},
+            {"unit": "Unit 5", "file": "backend/engines/unit5_graphs.py", "capabilities": "BFS paths, Handshaking lemma, Digraphs, Self-complementarity, Tarjan Blocks/Cut-points/Bridges, Huffman codes"},
+            {"unit": "Unit 6", "file": "backend/engines/unit6_optimization.py", "capabilities": "Gradients, Hessian eigenvalues & convexity, Lagrange multipliers, Multi-learning-rate Gradient Descent"},
+        ],
+        "database_tables": tables_info,
+        "api_routes": sorted(routes_info, key=lambda x: x["path"]),
+        "recent_traces": list(TRACE_BUFFER),
+    }
+    data["_backend_trace"] = _record_trace(
+        method="GET",
+        path="/api/backend/architecture",
+        module="Backend Inspector",
+        handler="backend.main.get_backend_architecture",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. SQLite Schema Introspection", "detail": f"Inspected {len(tables_info)} SQLite tables & live row counts"},
+            {"stage": "2. FastAPI Route Reflection", "detail": f"Enumerated {len(routes_info)} REST API endpoints"},
+            {"stage": "3. Trace Buffer Read", "detail": f"Attached {len(TRACE_BUFFER)} recent live execution traces"},
+        ],
+        sql_ops=["PRAGMA table_info(...);", "SELECT COUNT(*) FROM ...;"],
+        request_payload={},
+    )
+    return data
+
+
+@app.get("/api/backend/logs")
+def get_backend_logs(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    rows = db.query(ApiExecutionLog).order_by(ApiExecutionLog.id.desc()).limit(30).all()
+    return {
+        "persisted_logs": [
+            {
+                "id": r.id,
+                "timestamp": r.timestamp.isoformat(),
+                "method": r.method,
+                "path": r.path,
+                "module": r.module,
+                "status_code": r.status_code,
+                "latency_ms": r.latency_ms,
+                "pipeline_summary": r.pipeline_summary,
+            }
+            for r in rows
+        ],
+        "recent_traces": list(TRACE_BUFFER),
+    }
+
+
+# Serve Frontend Static Assets
+if FRONTEND_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.get("/")
+def serve_index():
+    index_path = FRONTEND_DIR / "index.html"
+    if not index_path.exists():
+        return JSONResponse({"error": "Frontend index.html not found"}, status_code=404)
+    return FileResponse(str(index_path))
