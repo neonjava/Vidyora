@@ -41,32 +41,34 @@
 
   <!-- MAIN APPLICATION (SHOWN AFTER LOGIN) -->
   <div id="app-shell" class="hidden">
-    <header class="topbar">
-      <div class="brand">
-        <span class="badge">GMU · UE25CS2301</span>
-        <div>
-          <h1>Intelligent Library Management System</h1>
-          <p>Discrete Structures, Graph Theory &amp; AI Optimization</p>
+    <div class="app-header-sticky">
+      <header class="topbar">
+        <div class="brand">
+          <span class="badge">GMU · UE25CS2301</span>
+          <div>
+            <h1>Intelligent Library Management System</h1>
+            <p>Discrete Structures, Graph Theory &amp; AI Optimization</p>
+          </div>
         </div>
-      </div>
-      <div class="top-actions">
-        <span id="live-trace-pill" class="trace-badge hidden">API Ready</span>
-        <span id="user-badge" class="user-pill"></span>
-        <button id="btn-reset-db" class="btn btn-light" type="button">Reset Demo</button>
-        <button id="btn-logout" class="btn btn-outline" type="button">Logout</button>
-      </div>
-    </header>
+        <div class="top-actions">
+          <span id="live-trace-pill" class="trace-badge hidden">API Ready</span>
+          <span id="user-badge" class="user-pill"></span>
+          <button id="btn-reset-db" class="btn btn-light" type="button">Reset Demo</button>
+          <button id="btn-logout" class="btn btn-outline" type="button">Logout</button>
+        </div>
+      </header>
 
-    <nav class="nav-bar" id="main-tabs">
-      <button class="nav-btn active" data-tab="overview">Library Desk</button>
-      <button class="nav-btn" data-tab="unit1">Unit 1: Logic</button>
-      <button class="nav-btn" data-tab="unit2">Unit 2: Counting</button>
-      <button class="nav-btn" data-tab="unit3">Unit 3: Relations &amp; Hasse</button>
-      <button class="nav-btn" data-tab="unit4">Unit 4: Recurrence</button>
-      <button class="nav-btn" data-tab="unit5">Unit 5: Graphs &amp; Codes</button>
-      <button class="nav-btn" data-tab="unit6">Unit 6: AI Optimizer</button>
-      <button class="nav-btn" data-tab="backend">Backend Inspector</button>
-    </nav>
+      <nav class="nav-bar" id="main-tabs">
+        <button class="nav-btn active" data-tab="overview">Library Desk</button>
+        <button class="nav-btn" data-tab="unit1">Unit 1: Logic</button>
+        <button class="nav-btn" data-tab="unit2">Unit 2: Counting</button>
+        <button class="nav-btn" data-tab="unit3">Unit 3: Relations &amp; Hasse</button>
+        <button class="nav-btn" data-tab="unit4">Unit 4: Recurrence</button>
+        <button class="nav-btn" data-tab="unit5">Unit 5: Graphs &amp; Codes</button>
+        <button class="nav-btn" data-tab="unit6">Unit 6: AI Optimizer</button>
+        <button class="nav-btn" data-tab="backend">Backend Inspector</button>
+      </nav>
+    </div>
 
     <main class="container">
       <!-- LIBRARY DESK -->
@@ -170,6 +172,13 @@
           <p>Evaluate propositional rules (P, Q, R, S), algebraic De Morgan simplification, inference proofs, and the 16-row truth table.</p>
         </div>
         <div class="card">
+          <div class="quick-presets">
+            <span class="muted small">Scenarios:</span>
+            <button class="chip-btn" id="u1-pre-issue" type="button">Valid Issue (P, Q)</button>
+            <button class="chip-btn" id="u1-pre-reserve" type="button">Out of Stock → Reserve (P, ¬Q)</button>
+            <button class="chip-btn" id="u1-pre-overdue" type="button">Overdue Block (P, Q, R)</button>
+            <button class="chip-btn" id="u1-pre-waitlist" type="button">Waitlist Lock (P, Q, S)</button>
+          </div>
           <div class="toggles-row">
             <label class="check-pill"><input type="checkbox" id="u1-p" checked /> <strong>P</strong>: Eligible</label>
             <label class="check-pill"><input type="checkbox" id="u1-q" checked /> <strong>Q</strong>: Available</label>
@@ -193,24 +202,39 @@
           <p>Analyze sum/product rules, permutations, combinations, Stars &amp; Bars, Binomial Theorem, induction proofs, and WOP.</p>
         </div>
         <div class="card">
-          <div class="simple-grid">
-            <label>Total Books (n) <input type="number" id="u2-n" value="8" min="1" max="30" /></label>
-            <label>Pick Count (r) <input type="number" id="u2-r" value="3" min="0" max="30" /></label>
-            <label>Dept Counts (Sum/Prod) <input type="text" id="u2-depts" value="3, 2, 3" /></label>
-            <label>Library Branches (Bins) <input type="number" id="u2-bins" value="4" min="1" max="20" /></label>
-            <label>Copies to Allocate <input type="number" id="u2-copies" value="6" min="0" max="25" /></label>
-            <label>Binomial Degree (n) <input type="number" id="u2-bin-n" value="5" min="1" max="12" /></label>
-            <label>Return Prob (a) <input type="number" id="u2-bin-a" value="0.7" step="0.05" min="0" max="1" /></label>
-            <label>Overdue Prob (b) <input type="number" id="u2-bin-b" value="0.3" step="0.05" min="0" max="1" /></label>
-            <label>Induction Limit (N) <input type="number" id="u2-ind-n" value="6" min="1" max="15" /></label>
-            <label>Induction Formula
-              <select id="u2-ind-formula">
-                <option value="subset_sum">Subsets: ∑ C(n,k) = 2ⁿ</option>
-                <option value="triangular">Sum: ∑ i = n(n+1)/2</option>
-                <option value="sum_of_squares">Squares: ∑ i² = n(n+1)(2n+1)/6</option>
-              </select>
-            </label>
-            <label>WOP Overdue Set S <input type="text" id="u2-wop" value="12, 5, 8, 5, 19" /></label>
+          <div class="three-col">
+            <div class="form-group-box">
+              <div class="form-group-title">1. Counting, P(n,r) &amp; C(n,r)</div>
+              <div class="stack">
+                <label>Total Books (n) <input type="number" id="u2-n" value="8" min="1" max="30" /></label>
+                <label>Pick Count (r) <input type="number" id="u2-r" value="3" min="0" max="30" /></label>
+                <label>Dept Counts (Sum/Prod) <input type="text" id="u2-depts" value="3, 2, 3" /></label>
+              </div>
+            </div>
+            <div class="form-group-box">
+              <div class="form-group-title">2. Stars &amp; Bars + Binomial Theorem</div>
+              <div class="simple-grid">
+                <label>Branches (Bins) <input type="number" id="u2-bins" value="4" min="1" max="20" /></label>
+                <label>Copies (r) <input type="number" id="u2-copies" value="6" min="0" max="25" /></label>
+                <label>Binomial n <input type="number" id="u2-bin-n" value="5" min="1" max="12" /></label>
+                <label>Return p (a) <input type="number" id="u2-bin-a" value="0.7" step="0.05" min="0" max="1" /></label>
+                <label>Overdue q (b) <input type="number" id="u2-bin-b" value="0.3" step="0.05" min="0" max="1" /></label>
+              </div>
+            </div>
+            <div class="form-group-box">
+              <div class="form-group-title">3. Induction &amp; Well Ordering</div>
+              <div class="stack">
+                <label>Induction Limit (N) <input type="number" id="u2-ind-n" value="6" min="1" max="15" /></label>
+                <label>Induction Formula
+                  <select id="u2-ind-formula">
+                    <option value="subset_sum">Subsets: ∑ C(n,k) = 2ⁿ</option>
+                    <option value="triangular">Sum: ∑ i = n(n+1)/2</option>
+                    <option value="sum_of_squares">Squares: ∑ i² = n(n+1)(2n+1)/6</option>
+                  </select>
+                </label>
+                <label>WOP Overdue Set S <input type="text" id="u2-wop" value="12, 5, 8, 5, 19" /></label>
+              </div>
+            </div>
           </div>
           <div class="btn-row">
             <button id="btn-run-u2" class="btn btn-primary" type="button">Compute Combinatorics</button>
@@ -338,21 +362,36 @@
             <button class="chip-btn" id="btn-u6-saddle" type="button">Indefinite (Saddle Point)</button>
             <button class="chip-btn" id="btn-u6-concave" type="button">Negative Definite (Global Max)</button>
           </div>
-          <div class="simple-grid">
-            <label>Coeff a <input type="number" id="u6-a" value="2.0" step="0.5" /></label>
-            <label>Coeff b <input type="number" id="u6-b" value="1.5" step="0.5" /></label>
-            <label>Cross Coeff c <input type="number" id="u6-c" value="0.8" step="0.2" /></label>
-            <label>Optimum Target (x₀) <input type="number" id="u6-x0" value="6.0" step="0.5" /></label>
-            <label>Optimum Target (y₀) <input type="number" id="u6-y0" value="4.0" step="0.5" /></label>
-            <label>Start / Eval x <input type="number" id="u6-ex" value="2.0" step="0.5" /></label>
-            <label>Start / Eval y <input type="number" id="u6-ey" value="1.0" step="0.5" /></label>
-            <label>Total Budget (₹k) <input type="number" id="u6-budget" value="100" min="10" /></label>
-            <label>Unit Cost pₓ <input type="number" id="u6-px" value="5.0" step="0.5" min="0.5" /></label>
-            <label>Unit Cost pᵧ <input type="number" id="u6-py" value="4.0" step="0.5" min="0.5" /></label>
-            <label>STEM Weight (α) <input type="number" id="u6-alpha" value="0.6" step="0.1" min="0.1" /></label>
-            <label>Theory Weight (β) <input type="number" id="u6-beta" value="0.4" step="0.1" min="0.1" /></label>
-            <label>GD Iterations <input type="number" id="u6-iters" value="35" min="5" max="80" /></label>
-            <label>Learning Rates <input type="text" id="u6-lrs" value="0.04, 0.15, 0.35, 0.52" /></label>
+          <div class="three-col">
+            <div class="form-group-box">
+              <div class="form-group-title">1. Loss L(x,y) &amp; Hessian</div>
+              <div class="simple-grid">
+                <label>Coeff a <input type="number" id="u6-a" value="2.0" step="0.5" /></label>
+                <label>Coeff b <input type="number" id="u6-b" value="1.5" step="0.5" /></label>
+                <label>Cross c <input type="number" id="u6-c" value="0.8" step="0.2" /></label>
+                <label>Target x₀ <input type="number" id="u6-x0" value="6.0" step="0.5" /></label>
+                <label>Target y₀ <input type="number" id="u6-y0" value="4.0" step="0.5" /></label>
+                <label>Eval x <input type="number" id="u6-ex" value="2.0" step="0.5" /></label>
+                <label>Eval y <input type="number" id="u6-ey" value="1.0" step="0.5" /></label>
+              </div>
+            </div>
+            <div class="form-group-box">
+              <div class="form-group-title">2. Budget &amp; Lagrange Multipliers</div>
+              <div class="simple-grid">
+                <label>Budget (₹k) <input type="number" id="u6-budget" value="100" min="10" /></label>
+                <label>Price pₓ <input type="number" id="u6-px" value="5.0" step="0.5" min="0.5" /></label>
+                <label>Price pᵧ <input type="number" id="u6-py" value="4.0" step="0.5" min="0.5" /></label>
+                <label>STEM α <input type="number" id="u6-alpha" value="0.6" step="0.1" min="0.1" /></label>
+                <label>Theory β <input type="number" id="u6-beta" value="0.4" step="0.1" min="0.1" /></label>
+              </div>
+            </div>
+            <div class="form-group-box">
+              <div class="form-group-title">3. Gradient Descent Sweep</div>
+              <div class="stack">
+                <label>Iterations <input type="number" id="u6-iters" value="35" min="5" max="80" /></label>
+                <label>Learning Rates (η list) <input type="text" id="u6-lrs" value="0.04, 0.15, 0.35, 0.52" /></label>
+              </div>
+            </div>
           </div>
           <div class="btn-row">
             <button id="btn-run-u6" class="btn btn-primary" type="button">Run AI Optimizer</button>

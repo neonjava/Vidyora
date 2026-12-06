@@ -56,6 +56,17 @@ async function api(method, url, body = null) {
   return data;
 }
 
+async function runSafely(outputId, fn) {
+  try {
+    await fn();
+  } catch (err) {
+    const el = document.getElementById(outputId);
+    if (el) {
+      el.innerHTML = `<div class="alert alert-err"><strong>Input / Computation Error:</strong> ${esc(err.message)}</div>`;
+    }
+  }
+}
+
 // =========================================================================
 // AUTHENTICATION (LOGIN / LOGOUT)
 // =========================================================================
@@ -644,6 +655,22 @@ async function runUnit3() {
         <div class="svg-wrap" id="u3-prio-hasse-svg"></div>
       </div>
     </div>
+
+    <details>
+      <summary>View Cartesian Product Pairs (S × B, B × A) &amp; Composition Mapping Table</summary>
+      <div class="two-col" style="margin-top:0.65rem;">
+        <div class="table-box">
+          <table><thead><tr><th>Student USN</th><th>Card f(USN)</th><th>Dept (g∘f)(USN)</th><th>f⁻¹(Card)</th></tr></thead>
+            <tbody>${(comp ? comp.mapping_list : []).map((m) => `<tr><td><code>${esc(m.usn)}</code></td><td><code>${esc(m.card_id)}</code></td><td>${esc(m.department)}</td><td><code>${esc(m.inverse_usn)}</code></td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+        <div class="table-box">
+          <table><thead><tr><th>Book ISBN</th><th>Author</th><th>Category</th></tr></thead>
+            <tbody>${cp.book_author_pairs.map((ba, idx) => `<tr><td><code>${esc(ba.book_isbn)}</code></td><td>${esc(ba.author)}</td><td><span class="pill pill-info">${esc(cp.book_category_pairs[idx]?.category_code || "")}</span></td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+    </details>
   `;
 
   drawRelationDigraph("u3-digraph-svg", rm.labels, rm.edges);
@@ -851,6 +878,59 @@ function drawDirectedCategoryGraph(containerId, dir) {
   `;
 }
 
+function drawHuffmanTree(containerId, tree) {
+  if (!tree) return;
+  let leafIdx = 0;
+  function countLeaves(node) {
+    if (!node.left && !node.right) return 1;
+    return (node.left ? countLeaves(node.left) : 0) + (node.right ? countLeaves(node.right) : 0);
+  }
+  function maxDepth(node) {
+    if (!node.left && !node.right) return 1;
+    return 1 + Math.max(node.left ? maxDepth(node.left) : 0, node.right ? maxDepth(node.right) : 0);
+  }
+  const totalLeaves = Math.max(2, countLeaves(tree));
+  const depth = Math.max(2, maxDepth(tree));
+  const w = Math.max(480, totalLeaves * 44), h = Math.max(200, depth * 48 + 30);
+  const dx = (w - 48) / Math.max(1, totalLeaves - 1);
+  const dy = (h - 56) / Math.max(1, depth - 1);
+
+  const edges = [];
+  const nodes = [];
+  function layout(node, level) {
+    if (!node.left && !node.right) {
+      const x = 24 + leafIdx * dx;
+      const y = 24 + level * dy;
+      leafIdx += 1;
+      const lbl = node.symbol === " " ? "␣" : node.symbol;
+      nodes.push(
+        `<rect x="${(x - 15).toFixed(1)}" y="${(y - 12).toFixed(1)}" width="30" height="24" rx="6" fill="${PALETTE.marigold}" stroke="${PALETTE.silver}" stroke-width="1.3" />` +
+          `<text x="${x.toFixed(1)}" y="${(y + 4).toFixed(1)}" text-anchor="middle" fill="${PALETTE.aubergineDeep}" font-size="11" font-weight="800">${esc(lbl)}</text>`
+      );
+      return { x, y };
+    }
+    const lPos = node.left ? layout(node.left, level + 1) : null;
+    const rPos = node.right ? layout(node.right, level + 1) : null;
+    const x = lPos && rPos ? (lPos.x + rPos.x) / 2 : (lPos || rPos).x;
+    const y = 24 + level * dy;
+    if (lPos) {
+      edges.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${lPos.x.toFixed(1)}" y2="${lPos.y.toFixed(1)}" stroke="${PALETTE.silverMuted}" stroke-width="1.6" />`);
+      edges.push(`<text x="${((x + lPos.x) / 2 - 7).toFixed(1)}" y="${((y + lPos.y) / 2).toFixed(1)}" fill="${PALETTE.emerald}" font-size="10" font-weight="700">0</text>`);
+    }
+    if (rPos) {
+      edges.push(`<line x1="${x.toFixed(1)}" y1="${y.toFixed(1)}" x2="${rPos.x.toFixed(1)}" y2="${rPos.y.toFixed(1)}" stroke="${PALETTE.silverMuted}" stroke-width="1.6" />`);
+      edges.push(`<text x="${((x + rPos.x) / 2 + 5).toFixed(1)}" y="${((y + rPos.y) / 2).toFixed(1)}" fill="${PALETTE.coral}" font-size="10" font-weight="700">1</text>`);
+    }
+    nodes.push(
+      `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="11" fill="${PALETTE.aubergine}" stroke="${PALETTE.silver}" stroke-width="1.4" />` +
+        `<text x="${x.toFixed(1)}" y="${(y + 3.5).toFixed(1)}" text-anchor="middle" fill="${PALETTE.silver}" font-size="9" font-weight="700">${node.freq}</text>`
+    );
+    return { x, y };
+  }
+  layout(tree, 0);
+  document.getElementById(containerId).innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${edges.join("")}${nodes.join("")}</svg>`;
+}
+
 async function runUnit5() {
   const payload = {
     source: document.getElementById("u5-src").value,
@@ -923,12 +1003,18 @@ async function runUnit5() {
         </div>
       </div>
     </div>
+
+    <div class="subcard">
+      <h4>Huffman Binary Prefix Tree (0 = Left · 1 = Right)</h4>
+      <div class="svg-wrap" id="u5-huffman-tree-svg"></div>
+    </div>
   `;
 
   drawGraphMap(net, bc, d.path_and_distances.shortest_path, d.induced_subgraph.vertices);
   drawSmallNetwork("u5-block-svg", bc.block_graph.nodes, bc.block_graph.edges, (n) => n.id);
   drawSmallNetwork("u5-cut-svg", bc.cut_point_graph.nodes, bc.cut_point_graph.edges, (n) => n.id);
   drawDirectedCategoryGraph("u5-dir-svg", dir);
+  drawHuffmanTree("u5-huffman-tree-svg", huf.tree);
 }
 
 // =========================================================================
@@ -970,6 +1056,29 @@ function drawGdChart(exps) {
       <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
       <text x="${pad + 6}" y="20" fill="${PALETTE.silver}" font-size="11">Loss L(x,y)</text>
       ${lines}${legend}
+    </svg>
+  `;
+}
+
+function drawLagrangeFrontier(containerId, lg) {
+  const pts = lg.feasible_frontier || [];
+  if (!pts.length) return;
+  const w = 480, h = 215, pad = 38;
+  const maxX = Math.max(...pts.map((p) => p.x), lg.optimal_x * 1.25, 1);
+  const maxU = Math.max(...pts.map((p) => p.utility), lg.optimal_utility * 1.15, 1);
+  const sx = (x) => pad + (x / maxX) * (w - pad * 1.45);
+  const sy = (u) => h - pad - (u / maxU) * (h - pad * 1.45);
+  const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.x).toFixed(1)} ${sy(p.utility).toFixed(1)}`).join(" ");
+  const optX = sx(lg.optimal_x), optY = sy(lg.optimal_utility);
+
+  document.getElementById(containerId).innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+      <line x1="${pad}" y1="${h - pad}" x2="${w - 15}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <text x="${pad + 6}" y="20" fill="${PALETTE.silver}" font-size="11">Utility U(x,y) along Budget Frontier</text>
+      <path d="${pathD}" fill="none" stroke="${PALETTE.sky}" stroke-width="2.4" />
+      <circle cx="${optX.toFixed(1)}" cy="${optY.toFixed(1)}" r="6" fill="${PALETTE.marigold}" stroke="${PALETTE.silver}" stroke-width="1.8" />
+      <text x="${Math.min(optX + 10, w - 135).toFixed(1)}" y="${Math.max(optY - 8, 28).toFixed(1)}" fill="${PALETTE.marigoldBright}" font-size="11" font-weight="700">Opt (x*=${lg.optimal_x}, U*=${lg.optimal_utility})</text>
     </svg>
   `;
 }
@@ -1024,6 +1133,13 @@ async function runUnit6() {
         <div class="svg-wrap" id="u6-gd-svg"></div>
       </div>
       <div class="subcard">
+        <h4>Lagrange Constrained Utility Frontier</h4>
+        <div class="svg-wrap" id="u6-lagrange-svg"></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
         <h4>Learning Rate Experiment Comparison</h4>
         <div class="table-box">
           <table><thead><tr><th>η</th><th>Status</th><th>Final (x, y)</th><th>Final Loss</th></tr></thead>
@@ -1031,19 +1147,19 @@ async function runUnit6() {
           </table>
         </div>
       </div>
-    </div>
-
-    <div class="subcard">
-      <h4>AI Multivariable Book Recommendation Ranking (Live Catalog)</h4>
-      <div class="table-box">
-        <table><thead><tr><th>Rank</th><th>Title</th><th>Category</th><th>Demand</th><th>Avail</th><th>Score</th></tr></thead>
-          <tbody>${(d.book_recommendations || []).map((b, idx) => `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(b.title)}</td><td><span class="pill pill-info">${esc(b.category_code)}</span></td><td>${b.demand_score}</td><td>${b.available_copies}/${b.total_copies}</td><td><span class="pill pill-ok">${b.recommendation_score}</span></td></tr>`).join("")}</tbody>
-        </table>
+      <div class="subcard">
+        <h4>AI Multivariable Book Recommendation Ranking (Live Catalog)</h4>
+        <div class="table-box">
+          <table><thead><tr><th>Rank</th><th>Title</th><th>Category</th><th>Demand</th><th>Avail</th><th>Score</th></tr></thead>
+            <tbody>${(d.book_recommendations || []).map((b, idx) => `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(b.title)}</td><td><span class="pill pill-info">${esc(b.category_code)}</span></td><td>${b.demand_score}</td><td>${b.available_copies}/${b.total_copies}</td><td><span class="pill pill-ok">${b.recommendation_score}</span></td></tr>`).join("")}</tbody>
+          </table>
+        </div>
       </div>
     </div>
   `;
 
   drawGdChart(d.gradient_descent_experiments);
+  drawLagrangeFrontier("u6-lagrange-svg", lg);
 }
 
 // =========================================================================
@@ -1091,13 +1207,13 @@ async function loadBackendInspector() {
 function switchTab(tabName) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
-  if (tabName === "unit1" && !document.getElementById("u1-output").innerHTML) runUnit1();
-  if (tabName === "unit2" && !document.getElementById("u2-output").innerHTML) runUnit2();
-  if (tabName === "unit3" && !document.getElementById("u3-output").innerHTML) runUnit3();
-  if (tabName === "unit4" && !document.getElementById("u4-output").innerHTML) runUnit4();
-  if (tabName === "unit5" && !document.getElementById("u5-output").innerHTML) runUnit5();
-  if (tabName === "unit6" && !document.getElementById("u6-output").innerHTML) runUnit6();
-  if (tabName === "backend") loadBackendInspector();
+  if (tabName === "unit1" && !document.getElementById("u1-output").innerHTML) runSafely("u1-output", runUnit1);
+  if (tabName === "unit2" && !document.getElementById("u2-output").innerHTML) runSafely("u2-output", runUnit2);
+  if (tabName === "unit3" && !document.getElementById("u3-output").innerHTML) runSafely("u3-output", runUnit3);
+  if (tabName === "unit4" && !document.getElementById("u4-output").innerHTML) runSafely("u4-output", runUnit4);
+  if (tabName === "unit5" && !document.getElementById("u5-output").innerHTML) runSafely("u5-output", runUnit5);
+  if (tabName === "unit6" && !document.getElementById("u6-output").innerHTML) runSafely("u6-output", runUnit6);
+  if (tabName === "backend") runSafely("backend-output", loadBackendInspector);
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -1196,13 +1312,26 @@ window.addEventListener("DOMContentLoaded", async () => {
     runCirculation("/api/library/reserve");
   });
 
-  document.getElementById("btn-run-u1").addEventListener("click", runUnit1);
-  document.getElementById("btn-run-u2").addEventListener("click", runUnit2);
-  document.getElementById("btn-run-u3").addEventListener("click", runUnit3);
-  document.getElementById("btn-run-u4").addEventListener("click", runUnit4);
-  document.getElementById("btn-run-u5").addEventListener("click", runUnit5);
-  document.getElementById("btn-run-u6").addEventListener("click", runUnit6);
-  document.getElementById("btn-refresh-backend").addEventListener("click", loadBackendInspector);
+  document.getElementById("btn-run-u1").addEventListener("click", () => runSafely("u1-output", runUnit1));
+  document.getElementById("btn-run-u2").addEventListener("click", () => runSafely("u2-output", runUnit2));
+  document.getElementById("btn-run-u3").addEventListener("click", () => runSafely("u3-output", runUnit3));
+  document.getElementById("btn-run-u4").addEventListener("click", () => runSafely("u4-output", runUnit4));
+  document.getElementById("btn-run-u5").addEventListener("click", () => runSafely("u5-output", runUnit5));
+  document.getElementById("btn-run-u6").addEventListener("click", () => runSafely("u6-output", runUnit6));
+  document.getElementById("btn-refresh-backend").addEventListener("click", () => runSafely("backend-output", loadBackendInspector));
+
+  const setU1 = (p, q, r, s, act) => {
+    document.getElementById("u1-p").checked = p;
+    document.getElementById("u1-q").checked = q;
+    document.getElementById("u1-r").checked = r;
+    document.getElementById("u1-s").checked = s;
+    document.getElementById("u1-action").value = act;
+    runSafely("u1-output", runUnit1);
+  };
+  document.getElementById("u1-pre-issue").addEventListener("click", () => setU1(true, true, false, false, "ISSUE"));
+  document.getElementById("u1-pre-reserve").addEventListener("click", () => setU1(true, false, false, false, "RESERVE"));
+  document.getElementById("u1-pre-overdue").addEventListener("click", () => setU1(true, true, true, false, "ISSUE"));
+  document.getElementById("u1-pre-waitlist").addEventListener("click", () => setU1(true, true, false, true, "ISSUE"));
 
   document.getElementById("btn-u4-distinct").addEventListener("click", () => {
     document.getElementById("u4-c1").value = "1.0";

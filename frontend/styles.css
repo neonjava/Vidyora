@@ -109,22 +109,27 @@ body {
 }
 
 /* =========================================================================
-   TOPBAR & NAVIGATION
+   TOPBAR & NAVIGATION (Unified Sticky Header Shell)
    ========================================================================= */
-.topbar {
-  background: rgba(34, 6, 30, 0.66);
-  backdrop-filter: blur(20px) saturate(150%);
-  -webkit-backdrop-filter: blur(20px) saturate(150%);
+.app-header-sticky {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: rgba(34, 6, 30, 0.78);
+  backdrop-filter: blur(22px) saturate(155%);
+  -webkit-backdrop-filter: blur(22px) saturate(155%);
   border-bottom: 1px solid var(--glass-border);
-  padding: 0.9rem 1.5rem;
+  box-shadow: 0 8px 28px rgba(15, 2, 13, 0.38);
+}
+
+.topbar {
+  padding: 0.85rem 1.5rem;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 1rem;
   flex-wrap: wrap;
-  position: sticky;
-  top: 0;
-  z-index: 30;
+  border-bottom: 1px solid var(--glass-border-soft);
 }
 
 .brand { display: flex; align-items: center; gap: 0.9rem; }
@@ -155,17 +160,11 @@ body {
 }
 
 .nav-bar {
-  background: rgba(58, 15, 52, 0.52);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--glass-border-soft);
-  padding: 0.6rem 1.5rem;
+  background: rgba(58, 15, 52, 0.36);
+  padding: 0.55rem 1.5rem;
   display: flex;
   gap: 0.45rem;
   overflow-x: auto;
-  position: sticky;
-  top: 63px;
-  z-index: 25;
 }
 
 .nav-btn {
@@ -496,7 +495,23 @@ summary { cursor: pointer; font-size: 0.83rem; font-weight: 700; color: var(--ma
   border-radius: 999px;
 }
 
+.form-group-box {
+  background: rgba(24, 5, 22, 0.36);
+  border: 1px solid var(--glass-border-soft);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+  margin-bottom: 0.85rem;
+}
+.form-group-title {
+  font-size: 0.75rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--marigold-bright);
+  margin: 0 0 0.6rem;
+}
+
 @media (max-width: 820px) {
   .two-col { grid-template-columns: 1fr; }
-  .nav-bar { top: 0; position: static; }
+  .app-header-sticky { position: static; }
 }
