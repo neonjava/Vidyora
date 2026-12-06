@@ -28,10 +28,15 @@ def test_unit1_logic_equivalence_and_rules():
     assert res["decisions"]["can_issue"] is True
     assert res["equivalence_tautology_verified"] is True
     assert len(res["truth_table"]) == 16
+    assert len(res["rules_of_inference_summary"]) == 4
 
     denied = unit1_logic.evaluate_rules(p=True, q=False, r=False, s=False, action="ISSUE")
     assert denied["decisions"]["can_issue"] is False
     assert denied["decisions"]["can_reserve"] is True
+
+    ret = unit1_logic.evaluate_rules(p=True, q=True, r=True, s=True, action="RETURN")
+    assert ret["decisions"]["can_return"] is True
+    assert len(ret["inference_steps"]) == 3
 
 
 def test_unit2_combinatorics_and_induction():
@@ -47,6 +52,10 @@ def test_unit2_combinatorics_and_induction():
     assert res["mathematical_induction"]["all_verified"] is True
     assert res["well_ordering_principle"]["least_element"] == 5
 
+    sq = unit2_combinatorics.compute_counting(induction_n=5, induction_formula="sum_of_squares")
+    assert sq["mathematical_induction"]["all_verified"] is True
+    assert sq["mathematical_induction"]["verification_table"][-1]["lhs"] == 55
+
 
 def test_unit4_recurrence_distinct_and_repeated():
     suite = unit4_recurrence.compute_recurrence_suite(
@@ -57,6 +66,8 @@ def test_unit4_recurrence_distinct_and_repeated():
     assert suite["second_order_demand"]["max_numerical_error"] < 1e-6
     assert suite["repeated_root_benchmark"]["root_type"] == "REPEATED_REAL_ROOT"
     assert suite["repeated_root_benchmark"]["max_numerical_error"] < 1e-6
+    assert suite["first_order_reservations"]["max_numerical_error"] < 1e-6
+    assert suite["counting_recurrence_fibonacci"]["max_numerical_error"] < 1e-6
     assert suite["catalog_search_recurrence"]["exact_comparisons"] == 11
 
 
@@ -80,6 +91,13 @@ def test_unit6_optimization_and_lagrange():
     assert res["lagrange_multipliers"]["optimal_y"] == pytest.approx(10.0, abs=1e-3)
     statuses = {e["learning_rate"]: e["status"] for e in res["gradient_descent_experiments"]}
     assert statuses[0.15] == "CONVERGED"
+
+    saddle = unit6_optimization.run_optimization_suite(a=1.0, b=-1.0, c=2.0)
+    assert saddle["hessian_and_convexity"]["is_convex"] is False
+    assert "Indefinite" in saddle["hessian_and_convexity"]["classification"]
+
+    concave = unit6_optimization.run_optimization_suite(a=-2.0, b=-1.5, c=0.4)
+    assert "Negative Definite" in concave["hessian_and_convexity"]["classification"]
 
 
 def test_api_end_to_end_and_backend_inspector():
@@ -131,6 +149,36 @@ def test_api_end_to_end_and_backend_inspector():
         u3_data = r_u3.json()
         assert u3_data["relation_matrix_analysis"]["properties"]["is_equivalence_relation"] is True
         assert len(u3_data["hasse_diagram"]["covering_edges"]) >= 5
+        assert len(u3_data["priority_hasse_diagram"]["covering_edges"]) == 4
+        assert u3_data["cartesian_products"]["B_cross_A_size"] >= 8
+
+        # Unit 5 & 6 APIs with live DB snapshot
+        r_u5 = client.post("/api/units/5-graphs", json={"source": "A", "target": "G", "subgraph_cluster": "Core"})
+        assert r_u5.status_code == 200
+        assert r_u5.json()["live_bipartite_borrowing_graph"]["edge_count"] >= 7
+
+        r_u6 = client.post("/api/units/6-optimization", json={"budget": 100, "alpha": 0.6, "beta": 0.4})
+        assert r_u6.status_code == 200
+        assert len(r_u6.json()["book_recommendations"]) >= 8
+
+        # Student & Book CRUD + Eligibility Toggle + Return
+        r_stu = client.post(
+            "/api/library/students",
+            json={"usn": "4GM24CS099", "card_id": "LIB-199", "name": "Ananya Rao", "department": "CSE", "semester": 3, "borrow_limit": 4},
+        )
+        assert r_stu.status_code == 200
+        assert r_stu.json()["overview"]["kpis"]["total_students"] == 7
+
+        r_bk = client.post(
+            "/api/library/books",
+            json={"isbn": "978-0201558029", "title": "Concrete Mathematics", "author": "Ronald Graham", "category_code": "CAT-DM", "total_copies": 3, "demand_score": 88, "priority_level": "Core"},
+        )
+        assert r_bk.status_code == 200
+        assert r_bk.json()["overview"]["kpis"]["total_titles"] == 9
+
+        r_tog = client.post("/api/library/students/1/toggle-eligibility")
+        assert r_tog.status_code == 200
+        assert r_tog.json()["success"] is True
 
         # Backend Architecture & Logs
         r_arch = client.get("/api/backend/architecture")
