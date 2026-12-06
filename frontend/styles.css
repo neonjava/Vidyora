@@ -479,8 +479,20 @@ code {
 }
 svg { display: block; max-width: 100%; height: auto; }
 
-details { margin-top: 0.65rem; }
-summary { cursor: pointer; font-size: 0.83rem; font-weight: 700; color: var(--marigold-bright); }
+details {
+  margin-top: 0.9rem;
+  background: rgba(24, 5, 22, 0.34);
+  border: 1px solid var(--glass-border-soft);
+  border-radius: 12px;
+  padding: 0.65rem 0.95rem;
+}
+summary {
+  cursor: pointer;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--marigold-bright);
+  user-select: none;
+}
 
 .trace-badge {
   display: inline-flex;

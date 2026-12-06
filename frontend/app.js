@@ -273,10 +273,10 @@ function renderCirculationLogicProof(logicEval) {
     .map((s) => `<li><strong>${esc(s.rule)}:</strong> ${esc(s.value)}</li>`)
     .join("");
   document.getElementById("circ-logic-proof").innerHTML = `
-    <div class="subcard">
-      <h4>Unit 1 Inference Proof (P=${inp.P}, Q=${inp.Q}, R=${inp.R}, S=${inp.S})</h4>
-      <ul class="small" style="padding-left:1.1rem;margin:0.35rem 0;">${steps}</ul>
-    </div>
+    <details>
+      <summary>View Unit 1 Logic Proof (P=${inp.P}, Q=${inp.Q}, R=${inp.R}, S=${inp.S})</summary>
+      <ul class="small" style="padding-left:1.1rem;margin:0.45rem 0 0;">${steps}</ul>
+    </details>
   `;
 }
 
@@ -364,30 +364,32 @@ async function runUnit1() {
   document.getElementById("u1-output").innerHTML = `
     <div class="alert ${d.decisions.can_issue || d.decisions.can_reserve ? "alert-ok" : "alert-err"}">
       <strong>Decision:</strong> ${esc(d.decisions.final_decision)} &nbsp;·&nbsp;
-      Tautology (Raw ≡ Simplified): ${pill(d.equivalence_tautology_verified, "VERIFIED (16/16)", "FAILED")}
+      Equivalence Verified: ${pill(d.equivalence_tautology_verified, "16/16", "FAIL")}
     </div>
     <div class="two-col">
       <div class="subcard">
-        <h4>Algebraic Simplification Chain (Laws of Logic)</h4>
-        <div class="table-box">
-          <table><thead><tr><th>#</th><th>Expression</th><th>Law Applied</th><th>Val</th></tr></thead><tbody>${simpRows}</tbody></table>
-        </div>
-        <h4 style="margin-top:0.9rem;">Inference Derivation Trace</h4>
-        <ul class="small" style="padding-left:1.1rem; margin:0.35rem 0;">${infList}</ul>
+        <h4>Rule &amp; Inference Trace</h4>
+        <div class="formula">¬(¬P ∨ R) ∧ ¬(¬Q ∨ S) ≡ <strong>P ∧ Q ∧ ¬R ∧ ¬S</strong></div>
+        <ul class="small" style="padding-left:1.1rem; margin:0.4rem 0;">${infList}</ul>
       </div>
       <div class="subcard">
-        <h4>Complete 16-Row Truth Table (2⁴ States)</h4>
-        <div class="table-box" style="max-height:330px;">
-          <table><thead><tr><th>P</th><th>Q</th><th>R</th><th>S</th><th>Raw</th><th>Simp</th><th>≡</th><th>Res</th><th>Decision</th></tr></thead><tbody>${ttRows}</tbody></table>
+        <h4>Truth Table (16 Cases)</h4>
+        <div class="table-box" style="max-height:280px;">
+          <table><thead><tr><th>P</th><th>Q</th><th>R</th><th>S</th><th>Simp</th><th>Decision</th></tr></thead><tbody>${d.truth_table.map((row) => `<tr class="${row.is_current ? "active-row" : ""}"><td>${pill(row.P, "T", "F")}</td><td>${pill(row.Q, "T", "F")}</td><td>${pill(row.R, "T", "F")}</td><td>${pill(row.S, "T", "F")}</td><td>${pill(row.simplified_expr, "T", "F")}</td><td><span class="pill ${row.decision === "ISSUE" ? "pill-ok" : row.decision === "RESERVE" ? "pill-warn" : "pill-err"}">${row.decision}</span></td></tr>`).join("")}</tbody></table>
         </div>
       </div>
     </div>
-    <div class="subcard">
-      <h4>Rules of Inference Evaluation Matrix</h4>
-      <div class="table-box">
-        <table><thead><tr><th>Rule</th><th>Logical Schema</th><th>Status</th><th>Outcome</th></tr></thead><tbody>${roiRows}</tbody></table>
+    <details>
+      <summary>View De Morgan Simplification Steps, Raw Truth Columns &amp; Rules of Inference Matrix</summary>
+      <div class="two-col" style="margin-top:0.6rem;">
+        <div class="table-box">
+          <table><thead><tr><th>#</th><th>Expression</th><th>Law</th></tr></thead><tbody>${simpRows}</tbody></table>
+        </div>
+        <div class="table-box">
+          <table><thead><tr><th>Rule</th><th>Status</th><th>Outcome</th></tr></thead><tbody>${(d.rules_of_inference_summary || []).map((r) => `<tr><td><strong>${esc(r.rule)}</strong></td><td>${pill(r.applies, "Active", "Idle")}</td><td class="small">${esc(r.outcome)}</td></tr>`).join("")}</tbody></table>
+        </div>
       </div>
-    </div>
+    </details>
   `;
 }
 
@@ -430,42 +432,33 @@ async function runUnit2() {
   document.getElementById("u2-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
-        <h4>Counting Principles &amp; Selections</h4>
-        <div class="formula">Sum Rule (${esc(fc.sum_rule.formula)}): <strong>${fc.sum_rule.result}</strong></div>
-        <div class="formula">Product Rule (${esc(fc.product_rule.formula)}): <strong>${fc.product_rule.result}</strong></div>
-        <div class="formula">${esc(arr.permutations.formula)} = <strong>${arr.permutations.result.toLocaleString()}</strong></div>
-        <div class="formula">${esc(arr.combinations.formula)} = <strong>${arr.combinations.result.toLocaleString()}</strong></div>
+        <h4>Permutations &amp; Combinations</h4>
+        <div class="formula">P(${payload.n_books}, ${payload.r_select}) = <strong>${arr.permutations.result.toLocaleString()}</strong></div>
+        <div class="formula">C(${payload.n_books}, ${payload.r_select}) = <strong>${arr.combinations.result.toLocaleString()}</strong></div>
+        <p class="small muted" style="margin:0.35rem 0 0;">Sum Rule: ${fc.sum_rule.result} · Product Rule: ${fc.product_rule.result}</p>
       </div>
       <div class="subcard">
-        <h4>Stars &amp; Bars + Binomial Theorem</h4>
-        <div class="formula">${esc(rep.formula)} = <strong>${rep.result.toLocaleString()} ways</strong></div>
-        <div class="formula">Positive (≥1/branch): <strong>${rep.positive_allocation_result.toLocaleString()} ways</strong></div>
-        <div class="formula">(${bin.a} + ${bin.b})^${bin.n} = <strong>${bin.direct_power}</strong> (∑Terms = ${bin.expansion_sum})</div>
-        <p class="small muted" style="margin:0.4rem 0 0;">${esc(rep.interpretation)}</p>
+        <h4>Copy Allocation &amp; Binomial</h4>
+        <div class="formula">Stars &amp; Bars: <strong>${rep.result.toLocaleString()} ways</strong></div>
+        <div class="formula">(${bin.a} + ${bin.b})^${bin.n} = <strong>${bin.direct_power}</strong></div>
+        <p class="small muted" style="margin:0.35rem 0 0;">≥1 per branch: ${rep.positive_allocation_result.toLocaleString()} ways</p>
       </div>
       <div class="subcard">
-        <h4>Induction &amp; Well Ordering Principle</h4>
-        <div class="formula">${esc(ind.statement)}<br/>Base Case: ${ind.base_case.lhs} = ${ind.base_case.rhs} ${pill(ind.base_case.verified, "OK", "FAIL")} · All (1..${payload.induction_n}): ${pill(ind.all_verified, "PASS", "FAIL")}</div>
-        <div class="formula">WOP Set S = [${wop.input_set_S.join(", ")}]<br/>Least Element: <strong>${wop.least_element} days</strong></div>
-        <p class="small muted" style="margin:0.4rem 0 0;">${esc(wop.proof_argument)}</p>
+        <h4>Induction &amp; Well Ordering</h4>
+        <div class="formula">${esc(ind.statement)}<br/>Verified (1..${payload.induction_n}): ${pill(ind.all_verified, "PASS", "FAIL")}</div>
+        <div class="formula">WOP Min Overdue: <strong>${wop.least_element} days</strong></div>
       </div>
     </div>
-    <div class="subcard">
-      <h4>Inductive Step Proof</h4>
-      <div class="formula">${esc(ind.inductive_step_proof)}</div>
-    </div>
-    <div class="two-col" style="margin-top:0.2rem;">
-      <div class="subcard">
-        <h4>Induction Verification Table</h4>
-        <div class="table-box"><table><thead><tr><th>n</th><th>LHS</th><th>RHS</th><th>Verified</th></tr></thead>
+    <details>
+      <summary>View Step-by-Step Induction Proof, Table &amp; Binomial Terms</summary>
+      <div class="formula" style="margin-top:0.6rem;">${esc(ind.inductive_step_proof)}</div>
+      <div class="two-col" style="margin-top:0.6rem;">
+        <div class="table-box"><table><thead><tr><th>n</th><th>LHS</th><th>RHS</th><th>Match</th></tr></thead>
           <tbody>${ind.verification_table.map((r) => `<tr><td>${r.n}</td><td>${r.lhs}</td><td>${r.rhs}</td><td>${pill(r.verified, "Yes", "No")}</td></tr>`).join("")}</tbody></table></div>
-      </div>
-      <div class="subcard">
-        <h4>Binomial Expansion Terms</h4>
-        <div class="table-box"><table><thead><tr><th>k</th><th>Coeff</th><th>Symbolic Term</th><th>Value</th></tr></thead>
+        <div class="table-box"><table><thead><tr><th>k</th><th>Coeff</th><th>Term</th><th>Value</th></tr></thead>
           <tbody>${bin.terms.map((t) => `<tr><td>${t.k}</td><td>${t.coefficient}</td><td><code>${esc(t.symbolic)}</code></td><td>${t.value}</td></tr>`).join("")}</tbody></table></div>
       </div>
-    </div>
+    </details>
   `;
 }
 
@@ -579,14 +572,9 @@ async function runUnit3() {
   document.getElementById("u3-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
-        <h4>Cartesian Products &amp; Relations</h4>
-        <div class="formula">|S × B| = ${cp.S_cardinality} × ${cp.B_cardinality} = <strong>${cp.S_cross_B_size}</strong><br/>|B × C| = ${cp.B_cross_C_size} · |B × A| = ${cp.B_cross_A_size}</div>
-        <div class="small muted">Active Borrowing Relation |R| = ${cp.borrowing_relation_R_pairs.length} pairs · Author-Category pairs = ${cp.author_category_pairs.length}</div>
-      </div>
-      <div class="subcard">
         <h4>Pigeon-hole Principle</h4>
-        <div class="formula">⌈${d.pigeonhole_principle.pigeons_N} / ${d.pigeonhole_principle.holes_M}⌉ = <strong>${d.pigeonhole_principle.min_guaranteed_in_one_hole}</strong> students/slot · Collision: ${pill(d.pigeonhole_principle.collision_guaranteed, "Guaranteed", "Not Forced")}</div>
-        <div class="small muted">${esc(d.pigeonhole_principle.statement)}</div>
+        <div class="formula">⌈${d.pigeonhole_principle.pigeons_N} / ${d.pigeonhole_principle.holes_M}⌉ = <strong>${d.pigeonhole_principle.min_guaranteed_in_one_hole}</strong> students/slot</div>
+        <div class="small muted">Collision: ${pill(d.pigeonhole_principle.collision_guaranteed, "Guaranteed", "Not Forced")}</div>
       </div>
       <div class="subcard">
         <h4>Composition &amp; Inverse</h4>
@@ -596,78 +584,58 @@ async function runUnit3() {
             : ""
         }
       </div>
-    </div>
-
-    <div class="two-col">
       <div class="subcard">
-        <h4>Function Classification (1-1, Onto, Bijective)</h4>
-        <div class="table-box">
-          <table>
-            <thead><tr><th>Mapping</th><th>1-1 (Inj)</th><th>Onto (Surj)</th><th>Bijective</th><th>f⁻¹</th></tr></thead>
-            <tbody>
-              ${fnList
-                .map(
-                  (f) => `<tr><td><code>${esc(f.definition)}</code></td><td>${pill(f.injective, "Yes", "No")}</td><td>${pill(f.surjective, "Yes", "No")}</td><td>${pill(f.bijective, "Yes", "No")}</td><td>${pill(f.invertible, "Exists", "None")}</td></tr>`
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      <div class="subcard">
-        <h4>Relation Properties &amp; Equivalence Partitions</h4>
-        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.55rem;">
-          <span>Reflexive ${pill(p.reflexive, "✓", "✗")}</span>
-          <span>Symmetric ${pill(p.symmetric, "✓", "✗")}</span>
-          <span>Antisymmetric ${pill(p.antisymmetric, "✓", "✗")}</span>
-          <span>Transitive ${pill(p.transitive, "✓", "✗")}</span>
-          <span>${p.is_equivalence_relation ? `<span class="pill pill-ok">Equivalence Relation</span>` : p.is_partial_order ? `<span class="pill pill-warn">Partial Order (Poset)</span>` : ""}</span>
+        <h4>Properties &amp; Partitions</h4>
+        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.45rem;">
+          <span>Refl ${pill(p.reflexive, "✓", "✗")}</span>
+          <span>Sym ${pill(p.symmetric, "✓", "✗")}</span>
+          <span>Anti ${pill(p.antisymmetric, "✓", "✗")}</span>
+          <span>Trans ${pill(p.transitive, "✓", "✗")}</span>
         </div>
         <div class="small">${
           rm.partitions.length
-            ? rm.partitions.map((pt) => `<div style="margin-bottom:0.25rem;"><strong>[${esc(pt.partition_key)}]:</strong> {${pt.members.map((m) => esc(m.name)).join(", ")}}</div>`).join("")
-            : `<span class="muted">Partial order mode produces a Hasse hierarchy rather than equivalence classes.</span>`
+            ? rm.partitions.map((pt) => `<div><strong>${esc(pt.partition_key)}:</strong> ${pt.members.map((m) => esc(m.name)).join(", ")}</div>`).join("")
+            : `<span class="muted">Partial order mode (see Hasse diagrams).</span>`
         }</div>
       </div>
     </div>
 
     <div class="two-col">
       <div class="subcard">
-        <h4>Zero-One Matrix M<sub>R</sub> &amp; Boolean Square M<sub>R</sub>²</h4>
-        <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start;">
-          <div><div class="small muted" style="margin-bottom:0.25rem;">M<sub>R</sub></div>${renderZeroOneMatrix(rm.labels, rm.matrix)}</div>
-          <div><div class="small muted" style="margin-bottom:0.25rem;">M<sub>R</sub>² (Transitivity)</div>${renderZeroOneMatrix(rm.labels, rm.boolean_squared_matrix)}</div>
-        </div>
-      </div>
-      <div class="subcard">
-        <h4>Directed Graph of Student Relation R</h4>
-        <div class="svg-wrap" id="u3-digraph-svg"></div>
-      </div>
-    </div>
-
-    <div class="two-col">
-      <div class="subcard">
-        <h4>Category Access-Tier Hasse Diagram</h4>
+        <h4>Category Hasse Diagram</h4>
         <div class="svg-wrap" id="u3-hasse-svg"></div>
       </div>
       <div class="subcard">
-        <h4>Book Priority-Level Hasse Diagram</h4>
-        <div class="svg-wrap" id="u3-prio-hasse-svg"></div>
+        <h4>Zero-One Relation Matrix M<sub>R</sub></h4>
+        ${renderZeroOneMatrix(rm.labels, rm.matrix)}
       </div>
     </div>
 
     <details>
-      <summary>View Cartesian Product Pairs (S × B, B × A) &amp; Composition Mapping Table</summary>
+      <summary>View Relation Digraph, M<sub>R</sub>², Priority Hasse, Function Classification &amp; Cartesian Pairs</summary>
       <div class="two-col" style="margin-top:0.65rem;">
-        <div class="table-box">
-          <table><thead><tr><th>Student USN</th><th>Card f(USN)</th><th>Dept (g∘f)(USN)</th><th>f⁻¹(Card)</th></tr></thead>
-            <tbody>${(comp ? comp.mapping_list : []).map((m) => `<tr><td><code>${esc(m.usn)}</code></td><td><code>${esc(m.card_id)}</code></td><td>${esc(m.department)}</td><td><code>${esc(m.inverse_usn)}</code></td></tr>`).join("")}</tbody>
-          </table>
+        <div class="subcard">
+          <h4>Directed Graph of Relation R</h4>
+          <div class="svg-wrap" id="u3-digraph-svg"></div>
         </div>
-        <div class="table-box">
-          <table><thead><tr><th>Book ISBN</th><th>Author</th><th>Category</th></tr></thead>
-            <tbody>${cp.book_author_pairs.map((ba, idx) => `<tr><td><code>${esc(ba.book_isbn)}</code></td><td>${esc(ba.author)}</td><td><span class="pill pill-info">${esc(cp.book_category_pairs[idx]?.category_code || "")}</span></td></tr>`).join("")}</tbody>
-          </table>
+        <div class="subcard">
+          <h4>Book Priority-Level Hasse Diagram</h4>
+          <div class="svg-wrap" id="u3-prio-hasse-svg"></div>
+        </div>
+      </div>
+      <div class="two-col">
+        <div class="subcard">
+          <h4>Cartesian Products (|S×B|=${cp.S_cross_B_size}, |B×A|=${cp.B_cross_A_size}) &amp; M<sub>R</sub>²</h4>
+          ${renderZeroOneMatrix(rm.labels, rm.boolean_squared_matrix)}
+        </div>
+        <div class="subcard">
+          <h4>Function Classification (1-1, Onto, Bijective)</h4>
+          <div class="table-box">
+            <table>
+              <thead><tr><th>Mapping</th><th>1-1</th><th>Onto</th><th>Bijective</th></tr></thead>
+              <tbody>${fnList.map((f) => `<tr><td><code>${esc(f.definition)}</code></td><td>${pill(f.injective, "Yes", "No")}</td><td>${pill(f.surjective, "Yes", "No")}</td><td>${pill(f.bijective, "Yes", "No")}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
         </div>
       </div>
     </details>
@@ -723,52 +691,38 @@ async function runUnit4() {
     <div class="two-col">
       <div class="subcard">
         <h4>1st-Order Inventory Forecast</h4>
-        <div class="formula">${esc(f1.recurrence)}<br/>Closed Form: <strong>${esc(f1.closed_form_solution)}</strong><br/>Max Error (Iter vs Closed): ${f1.max_numerical_error}</div>
+        <div class="formula">${esc(f1.closed_form_solution)}</div>
         <div class="svg-wrap" id="u4-svg-1"></div>
       </div>
       <div class="subcard">
         <h4>2nd-Order Demand (${esc(f2.root_type.replaceAll("_", " "))})</h4>
-        <div class="formula">${esc(f2.characteristic_equation)} · Δ = ${f2.discriminant}<br/>Closed Form: <strong>${esc(f2.closed_form_solution)}</strong><br/>Max Error: ${f2.max_numerical_error}</div>
+        <div class="formula">${esc(f2.closed_form_solution)}</div>
         <div class="svg-wrap" id="u4-svg-2"></div>
       </div>
     </div>
-
-    <div class="two-col">
-      <div class="subcard">
-        <h4>1st-Order Inventory Table (Iterative vs Closed Form)</h4>
+    <div class="subcard">
+      <h4>Catalog Binary Search Complexity</h4>
+      <div class="formula">${esc(sr.recurrence)} ⇒ For ${sr.catalog_size} books, search needs <strong>${sr.exact_comparisons} comparisons</strong>.</div>
+    </div>
+    <details>
+      <summary>View Period-by-Period Tables &amp; Benchmarks</summary>
+      <div class="two-col" style="margin-top:0.65rem;">
         <div class="table-box">
-          <table><thead><tr><th>Period n</th><th>Iterative</th><th>Closed Form</th><th>Diff</th></tr></thead>
+          <table><thead><tr><th>n</th><th>1st-Order Iter</th><th>Closed Form</th><th>Diff</th></tr></thead>
             <tbody>${f1.table.map((r) => `<tr><td>${r.period}</td><td>${r.iterative}</td><td>${r.closed_form}</td><td>${r.difference}</td></tr>`).join("")}</tbody>
           </table>
         </div>
-      </div>
-      <div class="subcard">
-        <h4>2nd-Order Demand Table (Iterative vs Closed Form)</h4>
         <div class="table-box">
-          <table><thead><tr><th>Period n</th><th>Iterative</th><th>Closed Form</th><th>Diff</th></tr></thead>
+          <table><thead><tr><th>n</th><th>2nd-Order Iter</th><th>Closed Form</th><th>Diff</th></tr></thead>
             <tbody>${f2.table.map((r) => `<tr><td>${r.period}</td><td>${r.iterative}</td><td>${r.closed_form}</td><td>${r.difference}</td></tr>`).join("")}</tbody>
           </table>
         </div>
       </div>
-    </div>
-
-    <div class="two-col">
-      <div class="subcard">
-        <h4>Catalog Binary Search T(n)</h4>
-        <div class="formula">${esc(sr.recurrence)} ⇒ <strong>${sr.exact_comparisons} comparisons</strong> (${esc(sr.closed_form)})</div>
-        <div class="table-box" style="max-height:200px;">
-          <table><thead><tr><th>Step</th><th>Remaining Catalog</th><th>Comparisons</th></tr></thead>
-            <tbody>${sr.trace.map((t) => `<tr><td>${t.step}</td><td>${t.remaining_catalog}</td><td>${t.comparisons_so_far}</td></tr>`).join("")}</tbody>
-          </table>
-        </div>
+      <div class="formula" style="margin-top:0.6rem;">
+        ${r1 ? `Reservation Queue: ${esc(r1.closed_form_solution)}<br/>` : ""}
+        Repeated Root Benchmark: ${esc(d.repeated_root_benchmark.closed_form_solution)}
       </div>
-      <div class="subcard">
-        <h4>Reservation Queue &amp; Repeated-Root Benchmarks</h4>
-        ${r1 ? `<div class="formula">Reservation Queue: ${esc(r1.closed_form_solution)}</div>` : ""}
-        <div class="formula">Repeated Root Benchmark: ${esc(d.repeated_root_benchmark.closed_form_solution)}</div>
-        ${d.counting_recurrence_fibonacci ? `<div class="formula">Fibonacci Tiling: ${esc(d.counting_recurrence_fibonacci.closed_form_solution)}</div>` : ""}
-      </div>
-    </div>
+    </details>
   `;
 
   drawLine("u4-svg-1", f1.table.map((r) => ({ x: r.period, y: r.iterative })), PALETTE.marigold);
@@ -949,65 +903,59 @@ async function runUnit5() {
   document.getElementById("u5-output").innerHTML = `
     <div class="two-col">
       <div class="subcard">
-        <h4>Library Map (Emerald = Shortest Path · Marigold = Cut-Point · Coral = Bridge)</h4>
+        <h4>Library Map (Emerald = Path · Marigold = Cut-Point · Coral = Bridge)</h4>
         <div class="svg-wrap" id="u5-map-svg"></div>
         <div class="formula">
-          Shortest Path: <strong>${esc(d.path_and_distances.shortest_path.join(" → "))}</strong> (dist = ${d.path_and_distances.shortest_distance})<br/>
-          Sample Walk: ${esc(d.path_and_distances.sample_walk.join(" → "))}<br/>
-          Degree Sequence: [${net.degree_sequence.join(", ")}] · Handshaking ∑deg = ${net.handshaking_lemma.sum_of_degrees} = 2|E| (${net.handshaking_lemma.two_times_edges}) ✓
+          Shortest Path: <strong>${esc(d.path_and_distances.shortest_path.join(" → "))}</strong> (${d.path_and_distances.shortest_distance} steps) · Cut-Points: [${bc.cut_points.join(", ")}] · Bridges: [${bc.bridges.map((b) => b.join("-")).join(", ")}]
         </div>
       </div>
       <div class="subcard">
         <h4>Huffman Prefix Codes</h4>
         <div class="formula">
-          Prefix-Free: ${pill(huf.is_prefix_free, "TRUE", "FALSE")} · Roundtrip Decoded: ${pill(huf.roundtrip_verified, "VERIFIED", "FAIL")}<br/>
-          Huffman: <strong>${huf.huffman_total_bits} bits</strong> vs ASCII: ${huf.ascii_8bit_total_bits} bits (Saved <strong>${huf.compression_vs_ascii_pct}%</strong>)<br/>
-          Bitstream: <code style="word-break:break-all;">${esc(huf.encoded_bitstream)}</code>
+          Compressed: <strong>${huf.huffman_total_bits} bits</strong> vs ${huf.ascii_8bit_total_bits} ASCII bits (Saved <strong>${huf.compression_vs_ascii_pct}%</strong>) · Prefix-Free ${pill(huf.is_prefix_free, "✓", "✗")}
         </div>
-        <div class="table-box" style="max-height:200px;">
-          <table><thead><tr><th>Char</th><th>Freq</th><th>Code</th><th>Len</th></tr></thead>
-            <tbody>${huf.code_table.map((r) => `<tr><td><code>${esc(r.symbol)}</code></td><td>${r.frequency}</td><td><code>${esc(r.code)}</code></td><td>${r.length}</td></tr>`).join("")}</tbody>
+        <div class="table-box" style="max-height:220px;">
+          <table><thead><tr><th>Char</th><th>Freq</th><th>Code</th></tr></thead>
+            <tbody>${huf.code_table.map((r) => `<tr><td><code>${esc(r.symbol)}</code></td><td>${r.frequency}</td><td><code>${esc(r.code)}</code></td></tr>`).join("")}</tbody>
           </table>
         </div>
       </div>
     </div>
 
-    <div class="two-col">
-      <div class="subcard">
-        <h4>Block Graph (Blocks = ${bc.blocks.length}, Cut-Points = [${bc.cut_points.join(", ")}])</h4>
-        <div class="svg-wrap" id="u5-block-svg"></div>
-      </div>
-      <div class="subcard">
-        <h4>Cut-Point Graph &amp; Bridges ([${bc.bridges.map((b) => b.join("-")).join(", ")}])</h4>
-        <div class="svg-wrap" id="u5-cut-svg"></div>
-      </div>
-    </div>
-
-    <div class="two-col">
-      <div class="subcard">
-        <h4>Directed Recommendation Graph (∑in = ∑out = ${dir.edges.length})</h4>
-        <div class="svg-wrap" id="u5-dir-svg"></div>
-        <div class="formula">Directed Path CAT-GEN → CAT-ARC: ${esc((dir.directed_path_gen_to_arc || []).join(" → "))}</div>
-      </div>
-      <div class="subcard">
-        <h4>All-Pairs Shortest Distance Matrix &amp; Self-Complementary P₄</h4>
-        <div class="table-box" style="max-height:190px;">
-          <table>
-            <thead><tr><th></th>${d.path_and_distances.distance_matrix_labels.map((l) => `<th>${esc(l)}</th>`).join("")}</tr></thead>
-            <tbody>${d.path_and_distances.distance_matrix.map((row, i) => `<tr><th>${esc(d.path_and_distances.distance_matrix_labels[i])}</th>${row.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</tbody>
-          </table>
+    <details>
+      <summary>View Block Graph, Cut-Point Graph, Directed Graph, Huffman Tree &amp; Distance Matrix</summary>
+      <div class="two-col" style="margin-top:0.65rem;">
+        <div class="subcard">
+          <h4>Block Graph (${bc.blocks.length} Blocks)</h4>
+          <div class="svg-wrap" id="u5-block-svg"></div>
         </div>
-        <div class="formula" style="margin-top:0.55rem;">
-          P₄ Self-Complementary (G ≅ Ḡ): ${pill(sc.is_self_complementary, "ISOMORPHIC", "NO")} · ${esc(sc.reason)}<br/>
-          Live Bipartite Borrowing Graph: ${bip.student_vertices} Students + ${bip.book_vertices} Books, ${bip.edge_count} Loan Edges
+        <div class="subcard">
+          <h4>Cut-Point Graph</h4>
+          <div class="svg-wrap" id="u5-cut-svg"></div>
         </div>
       </div>
-    </div>
-
-    <div class="subcard">
-      <h4>Huffman Binary Prefix Tree (0 = Left · 1 = Right)</h4>
-      <div class="svg-wrap" id="u5-huffman-tree-svg"></div>
-    </div>
+      <div class="two-col">
+        <div class="subcard">
+          <h4>Directed Category Recommendation Graph</h4>
+          <div class="svg-wrap" id="u5-dir-svg"></div>
+        </div>
+        <div class="subcard">
+          <h4>Huffman Binary Prefix Tree</h4>
+          <div class="svg-wrap" id="u5-huffman-tree-svg"></div>
+        </div>
+      </div>
+      <div class="formula" style="margin-top:0.6rem;">
+        Handshaking Lemma: ∑deg = ${net.handshaking_lemma.sum_of_degrees} = 2|E| (${net.handshaking_lemma.two_times_edges}) ✓ ·
+        P₄ Self-Complementary (G ≅ Ḡ): ${sc.is_self_complementary} ·
+        Bipartite Loan Edges: ${bip.edge_count}
+      </div>
+      <div class="table-box" style="max-height:190px;margin-top:0.6rem;">
+        <table>
+          <thead><tr><th></th>${d.path_and_distances.distance_matrix_labels.map((l) => `<th>${esc(l)}</th>`).join("")}</tr></thead>
+          <tbody>${d.path_and_distances.distance_matrix.map((row, i) => `<tr><th>${esc(d.path_and_distances.distance_matrix_labels[i])}</th>${row.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</tbody>
+        </table>
+      </div>
+    </details>
   `;
 
   drawGraphMap(net, bc, d.path_and_distances.shortest_path, d.induced_subgraph.vertices);
@@ -1113,17 +1061,16 @@ async function runUnit6() {
   document.getElementById("u6-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
-        <h4>Gradient &amp; Partial Derivatives</h4>
-        <div class="formula">${esc(lf.formula)}<br/>${esc(lf.partial_dx)}<br/>${esc(lf.partial_dy)}<br/>∇L(${lf.eval_point.x}, ${lf.eval_point.y}) = <strong>[${lf.gradient_at_eval.join(", ")}]</strong> · ‖∇L‖ = ${lf.gradient_norm}</div>
+        <h4>Optimal Budget Split (Lagrange)</h4>
+        <div class="formula">STEM Copies x* = <strong>${lg.optimal_x}</strong><br/>Theory Copies y* = <strong>${lg.optimal_y}</strong><br/>Utility U* = ${lg.optimal_utility} · λ* = ${lg.lambda_shadow_price}</div>
       </div>
       <div class="subcard">
-        <h4>Hessian Matrix &amp; Convexity</h4>
-        <div class="formula">H = [[${hs.matrix[0].join(", ")}], [${hs.matrix[1].join(", ")}]]<br/>det(H) = ${hs.determinant} · tr(H) = ${hs.trace} · λ = [${hs.eigenvalues.join(", ")}]<br/><strong>${esc(hs.classification)}</strong><br/>Max Stable LR &lt; ${hs.max_stable_learning_rate}</div>
+        <h4>Hessian Convexity</h4>
+        <div class="formula">Eigenvalues: [${hs.eigenvalues.join(", ")}]<br/><strong>${esc(hs.classification)}</strong></div>
       </div>
       <div class="subcard">
-        <h4>Lagrange Multiplier Allocation</h4>
-        <div class="formula">${esc(lg.lagrangian)}<br/>STEM x* = <strong>${lg.optimal_x}</strong> · Theory y* = <strong>${lg.optimal_y}</strong><br/>Utility U* = ${lg.optimal_utility} · Shadow Price λ* = ${lg.lambda_shadow_price}</div>
-        <p class="small muted" style="margin:0.35rem 0 0;">${esc(hs.convex_set_note)}</p>
+        <h4>Gradient at Start</h4>
+        <div class="formula">∇L(${lf.eval_point.x}, ${lf.eval_point.y}) = [${lf.gradient_at_eval.join(", ")}]<br/>Max Stable LR &lt; ${hs.max_stable_learning_rate}</div>
       </div>
     </div>
 
@@ -1133,29 +1080,33 @@ async function runUnit6() {
         <div class="svg-wrap" id="u6-gd-svg"></div>
       </div>
       <div class="subcard">
-        <h4>Lagrange Constrained Utility Frontier</h4>
-        <div class="svg-wrap" id="u6-lagrange-svg"></div>
+        <h4>Top AI Book Recommendations</h4>
+        <div class="table-box" style="max-height:225px;">
+          <table><thead><tr><th>#</th><th>Title</th><th>Demand</th><th>Score</th></tr></thead>
+            <tbody>${(d.book_recommendations || []).slice(0, 5).map((b, idx) => `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(b.title)}</td><td>${b.demand_score}</td><td><span class="pill pill-ok">${b.recommendation_score}</span></td></tr>`).join("")}</tbody>
+          </table>
+        </div>
       </div>
     </div>
 
-    <div class="two-col">
-      <div class="subcard">
-        <h4>Learning Rate Experiment Comparison</h4>
-        <div class="table-box">
-          <table><thead><tr><th>η</th><th>Status</th><th>Final (x, y)</th><th>Final Loss</th></tr></thead>
-            <tbody>${d.gradient_descent_experiments.map((e) => `<tr><td>${e.learning_rate}</td><td><span class="pill ${e.status === "CONVERGED" ? "pill-ok" : e.status.includes("DIVERG") ? "pill-err" : "pill-warn"}">${esc(e.status)}</span></td><td>(${e.final_x}, ${e.final_y})</td><td>${e.final_loss}</td></tr>`).join("")}</tbody>
-          </table>
+    <details>
+      <summary>View Lagrange Utility Frontier, Learning Rate Table &amp; Partial Derivatives</summary>
+      <div class="formula" style="margin-top:0.6rem;">${esc(lf.formula)} · ${esc(lf.partial_dx)} · ${esc(lf.partial_dy)}</div>
+      <div class="two-col" style="margin-top:0.6rem;">
+        <div class="subcard">
+          <h4>Lagrange Constrained Utility Frontier</h4>
+          <div class="svg-wrap" id="u6-lagrange-svg"></div>
+        </div>
+        <div class="subcard">
+          <h4>Learning Rate Comparison</h4>
+          <div class="table-box">
+            <table><thead><tr><th>η</th><th>Status</th><th>Final (x, y)</th><th>Final Loss</th></tr></thead>
+              <tbody>${d.gradient_descent_experiments.map((e) => `<tr><td>${e.learning_rate}</td><td><span class="pill ${e.status === "CONVERGED" ? "pill-ok" : e.status.includes("DIVERG") ? "pill-err" : "pill-warn"}">${esc(e.status)}</span></td><td>(${e.final_x}, ${e.final_y})</td><td>${e.final_loss}</td></tr>`).join("")}</tbody>
+            </table>
+          </div>
         </div>
       </div>
-      <div class="subcard">
-        <h4>AI Multivariable Book Recommendation Ranking (Live Catalog)</h4>
-        <div class="table-box">
-          <table><thead><tr><th>Rank</th><th>Title</th><th>Category</th><th>Demand</th><th>Avail</th><th>Score</th></tr></thead>
-            <tbody>${(d.book_recommendations || []).map((b, idx) => `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(b.title)}</td><td><span class="pill pill-info">${esc(b.category_code)}</span></td><td>${b.demand_score}</td><td>${b.available_copies}/${b.total_copies}</td><td><span class="pill pill-ok">${b.recommendation_score}</span></td></tr>`).join("")}</tbody>
-          </table>
-        </div>
-      </div>
-    </div>
+    </details>
   `;
 
   drawGdChart(d.gradient_descent_experiments);
