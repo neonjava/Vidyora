@@ -9,24 +9,37 @@
 <body>
   <!-- LOGIN SCREEN -->
   <div id="login-screen" class="login-wrapper">
-    <div class="login-card">
+    <div class="login-orb login-orb-1" aria-hidden="true"></div>
+    <div class="login-orb login-orb-2" aria-hidden="true"></div>
+    <div class="login-orb login-orb-3" aria-hidden="true"></div>
+
+    <div class="login-card" id="login-card">
       <div class="login-brand">
         <span class="badge">GMU · UE25CS2301</span>
         <h1>Intelligent Library System</h1>
-        <p class="muted">Sign in to access the library desk &amp; math models</p>
+        <p id="login-role-hint" class="muted">Sign in to manage library operations &amp; mathematical models</p>
+      </div>
+
+      <div class="role-switch" id="role-switch" data-role="librarian" role="tablist" aria-label="Select Role">
+        <div class="role-switch-glider" aria-hidden="true"></div>
+        <button type="button" class="role-tab active" id="role-tab-librarian" data-role="librarian">Librarian</button>
+        <button type="button" class="role-tab" id="role-tab-student" data-role="student">Student</button>
       </div>
 
       <form id="login-form" class="stack">
         <label>
-          Username or Student USN
-          <input type="text" id="login-username" placeholder="librarian or 4GM24CS001" required />
+          <span id="login-id-label">Librarian Username</span>
+          <input type="text" id="login-username" placeholder="librarian" required autocomplete="username" />
         </label>
         <label>
           Password
-          <input type="password" id="login-password" placeholder="Enter password" required />
+          <div class="input-wrap">
+            <input type="password" id="login-password" placeholder="Enter password" required autocomplete="current-password" />
+            <button type="button" id="toggle-pwd" class="pwd-toggle" aria-label="Toggle password visibility">Show</button>
+          </div>
         </label>
         <div id="login-error" class="alert alert-err hidden"></div>
-        <button type="submit" class="btn btn-primary full-width">Sign In</button>
+        <button type="submit" id="login-submit-btn" class="btn btn-primary full-width login-submit-btn">Sign In</button>
       </form>
 
       <div class="demo-creds">

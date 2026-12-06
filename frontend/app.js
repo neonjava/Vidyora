@@ -72,8 +72,28 @@ async function runSafely(outputId, fn) {
 // =========================================================================
 // AUTHENTICATION (LOGIN / LOGOUT)
 // =========================================================================
+function setLoginRole(role) {
+  const sw = document.getElementById("role-switch");
+  const isStu = role === "student";
+  if (sw) sw.setAttribute("data-role", isStu ? "student" : "librarian");
+  document.getElementById("role-tab-librarian")?.classList.toggle("active", !isStu);
+  document.getElementById("role-tab-student")?.classList.toggle("active", isStu);
+
+  const lbl = document.getElementById("login-id-label");
+  const inp = document.getElementById("login-username");
+  const hint = document.getElementById("login-role-hint");
+  if (lbl) lbl.textContent = isStu ? "Student USN" : "Librarian Username";
+  if (inp) inp.placeholder = isStu ? "e.g. 4GM24CS001" : "e.g. librarian";
+  if (hint) {
+    hint.textContent = isStu
+      ? "Sign in with your USN to view loans, fines & reserve books"
+      : "Sign in to manage library operations & mathematical models";
+  }
+}
+
 function showLogin() {
-  document.getElementById("login-screen").classList.remove("hidden");
+  const screen = document.getElementById("login-screen");
+  screen.classList.remove("hidden", "leaving");
   document.getElementById("app-shell").classList.add("hidden");
 }
 
@@ -123,18 +143,38 @@ async function restoreSession() {
 async function handleLoginSubmit(e) {
   e.preventDefault();
   const errEl = document.getElementById("login-error");
+  const btn = document.getElementById("login-submit-btn");
+  const card = document.getElementById("login-card");
+  const screen = document.getElementById("login-screen");
   errEl.classList.add("hidden");
+
   const username = document.getElementById("login-username").value.trim();
   const password = document.getElementById("login-password").value.trim();
+  if (btn) {
+    btn.classList.add("loading");
+    btn.textContent = "Signing In...";
+  }
   try {
     const res = await api("POST", "/api/auth/login", { username, password });
     state.token = res.token;
     localStorage.setItem("lib_token", res.token);
+    screen.classList.add("leaving");
+    await new Promise((r) => setTimeout(r, 170));
     showApp(res.user);
     await loadRoleHome(res.user);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
+    if (card) {
+      card.classList.remove("shake");
+      void card.offsetWidth;
+      card.classList.add("shake");
+    }
+  } finally {
+    if (btn) {
+      btn.classList.remove("loading");
+      btn.textContent = "Sign In";
+    }
   }
 }
 
@@ -1378,15 +1418,46 @@ function switchTab(tabName) {
 
 window.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("login-form").addEventListener("submit", handleLoginSubmit);
+  document.getElementById("role-tab-librarian")?.addEventListener("click", () => setLoginRole("librarian"));
+  document.getElementById("role-tab-student")?.addEventListener("click", () => setLoginRole("student"));
+
+  const pwdInput = document.getElementById("login-password");
+  const pwdBtn = document.getElementById("toggle-pwd");
+  pwdBtn?.addEventListener("click", () => {
+    const show = pwdInput.type === "password";
+    pwdInput.type = show ? "text" : "password";
+    pwdBtn.textContent = show ? "Hide" : "Show";
+  });
+
+  const loginCard = document.getElementById("login-card");
+  if (loginCard && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    loginCard.addEventListener("mousemove", (e) => {
+      const rect = loginCard.getBoundingClientRect();
+      const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+      const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+      loginCard.style.setProperty("--mx", `${xPct.toFixed(1)}%`);
+      loginCard.style.setProperty("--my", `${yPct.toFixed(1)}%`);
+      const rx = ((yPct - 50) / 50) * -2.2;
+      const ry = ((xPct - 50) / 50) * 2.2;
+      loginCard.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+    });
+    loginCard.addEventListener("mouseleave", () => {
+      loginCard.style.transform = "perspective(900px) rotateX(0deg) rotateY(0deg)";
+    });
+  }
+
   document.getElementById("fill-librarian").addEventListener("click", () => {
+    setLoginRole("librarian");
     document.getElementById("login-username").value = "librarian";
     document.getElementById("login-password").value = "lib123";
   });
   document.getElementById("fill-student").addEventListener("click", () => {
+    setLoginRole("student");
     document.getElementById("login-username").value = "4GM24CS001";
     document.getElementById("login-password").value = "student123";
   });
   document.getElementById("fill-overdue-student").addEventListener("click", () => {
+    setLoginRole("student");
     document.getElementById("login-username").value = "4GM24AI008";
     document.getElementById("login-password").value = "student123";
   });

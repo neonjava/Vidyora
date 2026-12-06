@@ -75,37 +75,219 @@ body {
 ::-webkit-scrollbar-thumb:hover { background: var(--marigold); }
 
 /* =========================================================================
-   LOGIN SCREEN
+   LOGIN SCREEN & INTERACTIVE ANIMATIONS
    ========================================================================= */
 .login-wrapper {
+  position: relative;
   min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
+  overflow: hidden;
+  transition: opacity 0.28s ease, transform 0.28s ease;
+}
+.login-wrapper.leaving {
+  opacity: 0;
+  transform: scale(1.02);
+}
+
+/* Floating ambient orbs behind glass card */
+.login-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(42px);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.65;
+}
+.login-orb-1 {
+  width: 300px;
+  height: 300px;
+  background: radial-gradient(circle, rgba(234, 170, 0, 0.55) 0%, transparent 72%);
+  top: 10%;
+  left: 14%;
+  animation: floatOrbA 11s ease-in-out infinite alternate;
+}
+.login-orb-2 {
+  width: 340px;
+  height: 340px;
+  background: radial-gradient(circle, rgba(221, 227, 232, 0.35) 0%, transparent 72%);
+  bottom: 10%;
+  right: 12%;
+  animation: floatOrbB 14s ease-in-out infinite alternate;
+}
+.login-orb-3 {
+  width: 240px;
+  height: 240px;
+  background: radial-gradient(circle, rgba(168, 48, 150, 0.52) 0%, transparent 72%);
+  top: 56%;
+  left: 26%;
+  animation: floatOrbA 16s ease-in-out infinite alternate-reverse;
+}
+
+@keyframes floatOrbA {
+  0% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(42px, -32px) scale(1.12); }
+}
+@keyframes floatOrbB {
+  0% { transform: translate(0, 0) scale(1); }
+  100% { transform: translate(-45px, 28px) scale(1.08); }
 }
 
 .login-card {
+  position: relative;
+  z-index: 2;
   width: 100%;
-  max-width: 450px;
-  background: rgba(58, 15, 52, 0.58);
-  backdrop-filter: blur(22px) saturate(150%);
-  -webkit-backdrop-filter: blur(22px) saturate(150%);
+  max-width: 455px;
+  background: rgba(58, 15, 52, 0.56);
+  backdrop-filter: blur(24px) saturate(155%);
+  -webkit-backdrop-filter: blur(24px) saturate(155%);
   border: 1px solid var(--glass-border);
-  border-radius: 22px;
-  padding: 2.15rem;
-  box-shadow: var(--glass-shadow), inset 0 1px 0 rgba(221, 227, 232, 0.25);
+  border-radius: 24px;
+  padding: 2.2rem;
+  box-shadow: 0 22px 54px rgba(10, 2, 9, 0.6), inset 0 1px 0 rgba(221, 227, 232, 0.28);
+  transition: transform 0.22s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+  animation: loginEnter 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  overflow: hidden;
+}
+.login-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    260px circle at var(--mx, 50%) var(--my, 20%),
+    rgba(221, 227, 232, 0.14),
+    rgba(234, 170, 0, 0.06) 45%,
+    transparent 75%
+  );
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+.login-card:hover::before { opacity: 1; }
+.login-card:hover {
+  border-color: rgba(234, 170, 0, 0.42);
+  box-shadow: 0 26px 64px rgba(10, 2, 9, 0.7), inset 0 1px 0 rgba(221, 227, 232, 0.35);
 }
 
-.login-brand { margin-bottom: 1.45rem; }
-.login-brand h1 { margin: 0.75rem 0 0.25rem; font-size: 1.45rem; color: var(--ice-bright); letter-spacing: -0.02em; }
-.login-brand p { margin: 0; font-size: 0.9rem; color: var(--ice-muted); }
+@keyframes loginEnter {
+  0% { opacity: 0; transform: translateY(22px) scale(0.96); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.login-card.shake {
+  animation: shakeError 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+@keyframes shakeError {
+  10%, 90% { transform: translateX(-3px); }
+  20%, 80% { transform: translateX(5px); }
+  30%, 50%, 70% { transform: translateX(-7px); }
+  40%, 60% { transform: translateX(7px); }
+}
+
+.login-brand { margin-bottom: 1.3rem; }
+.login-brand h1 { margin: 0.75rem 0 0.25rem; font-size: 1.48rem; color: var(--ice-bright); letter-spacing: -0.02em; }
+.login-brand p { margin: 0; font-size: 0.89rem; color: var(--ice-muted); transition: opacity 0.2s ease; }
+
+/* Segmented Role Switcher */
+.role-switch {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: rgba(20, 4, 18, 0.58);
+  border: 1px solid var(--glass-border-soft);
+  border-radius: 12px;
+  padding: 4px;
+  margin-bottom: 1.15rem;
+}
+.role-switch-glider {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: calc(50% - 4px);
+  height: calc(100% - 8px);
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--marigold) 0%, #F5BE2E 100%);
+  box-shadow: 0 4px 14px rgba(234, 170, 0, 0.35);
+  transition: transform 0.28s cubic-bezier(0.34, 1.56, 0.64, 1);
+  z-index: 0;
+}
+.role-switch[data-role="student"] .role-switch-glider {
+  transform: translateX(100%);
+}
+.role-tab {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+  border: none;
+  padding: 0.48rem 0.75rem;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ice-silver);
+  cursor: pointer;
+  border-radius: 9px;
+  transition: color 0.22s ease;
+}
+.role-tab.active {
+  color: var(--aubergine-deep);
+}
+
+/* Password toggle wrapper */
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.input-wrap input {
+  width: 100%;
+  padding-right: 4.1rem;
+}
+.pwd-toggle {
+  position: absolute;
+  right: 8px;
+  background: rgba(221, 227, 232, 0.1);
+  border: 1px solid var(--glass-border-soft);
+  color: var(--ice-silver);
+  font-size: 0.73rem;
+  font-weight: 700;
+  padding: 0.22rem 0.52rem;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.pwd-toggle:hover {
+  border-color: var(--marigold);
+  color: var(--marigold-bright);
+}
+
+.login-submit-btn {
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.18s ease, box-shadow 0.22s ease;
+}
+.login-submit-btn:active { transform: scale(0.98); }
+.login-submit-btn.loading { opacity: 0.82; pointer-events: none; }
+
 .full-width { width: 100%; justify-content: center; }
 
 .demo-creds {
-  margin-top: 1.35rem;
-  padding-top: 1.05rem;
+  margin-top: 1.3rem;
+  padding-top: 1rem;
   border-top: 1px solid var(--glass-border-soft);
+}
+
+#app-shell {
+  animation: appReveal 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes appReveal {
+  0% { opacity: 0; transform: translateY(8px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .login-orb, .login-card, #app-shell { animation: none !important; }
+  .login-card, .role-switch-glider { transition: none !important; }
 }
 
 /* =========================================================================
