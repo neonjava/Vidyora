@@ -181,6 +181,21 @@ def test_api_end_to_end_and_backend_inspector():
         assert r_tog.status_code == 200
         assert r_tog.json()["success"] is True
 
+        # Student Dashboard & Reservation Cancel
+        r_sd = client.get("/api/library/student-dashboard/3")
+        assert r_sd.status_code == 200
+        sd = r_sd.json()
+        assert sd["kpis"]["pending_fine_inr"] == 50
+        assert sd["eligibility_summary"]["can_borrow_available"] is False
+
+        r_sd1 = client.get("/api/library/student-dashboard/1")
+        assert r_sd1.status_code == 200
+        waiting_res = [r for r in r_sd1.json()["my_reservations"] if r["status"] == "WAITING"]
+        assert len(waiting_res) >= 1
+        r_cancel = client.post(f"/api/library/reservations/{waiting_res[0]['id']}/cancel")
+        assert r_cancel.status_code == 200
+        assert r_cancel.json()["success"] is True
+
         # Backend Architecture & Logs
         r_arch = client.get("/api/backend/architecture")
         assert r_arch.status_code == 200

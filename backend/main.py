@@ -587,6 +587,112 @@ def reserve_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Di
     }
 
 
+@app.get("/api/library/student-dashboard/{student_id}")
+def get_student_dashboard(student_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    overview = _serialize_overview(db)
+    student = next((s for s in overview["students"] if s["id"] == student_id), None)
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+
+    my_borrowings = [b for b in overview["borrowings"] if b["student_id"] == student_id]
+    my_reservations = [r for r in overview["reservations"] if r["student_id"] == student_id]
+    active_book_ids = {b["book_id"] for b in my_borrowings if b["status"] in {"ACTIVE", "OVERDUE"}}
+    waiting_book_ids = {r["book_id"] for r in my_reservations if r["status"] == "WAITING"}
+
+    books_enriched = [
+        {
+            **bk,
+            "already_borrowed": bk["id"] in active_book_ids,
+            "already_reserved": bk["id"] in waiting_book_ids,
+        }
+        for bk in overview["books"]
+    ]
+    fine_inr = int(student["overdue_days"]) * 10
+    p_val = bool(student["is_eligible"]) and (student["active_borrowed"] < student["borrow_limit"])
+    r_val = bool(student["has_overdue"])
+    recs = unit6_optimization.rank_book_recommendations(overview["books"], alpha=0.6, beta=0.4)
+
+    trace = _record_trace(
+        method="GET",
+        path=f"/api/library/student-dashboard/{student_id}",
+        module="Student Portal + Unit 1 & 6",
+        handler="backend.main.get_student_dashboard",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Student Scope Filter", "detail": f"Filtered borrowings & reservations for {student['usn']}"},
+            {"stage": "2. Fine & Eligibility", "detail": f"Computed fine=₹{fine_inr}, P={p_val}, R={r_val}"},
+            {"stage": "3. AI Recommendations", "detail": f"Ranked {len(recs)} catalog books via Unit 6 utility model"},
+        ],
+        sql_ops=[
+            f"SELECT * FROM students WHERE id = {student_id};",
+            f"SELECT * FROM borrowings WHERE student_id = {student_id};",
+            f"SELECT * FROM reservations WHERE student_id = {student_id};",
+        ],
+        request_payload={"student_id": student_id},
+    )
+    return {
+        "student": {**student, "fine_amount_inr": fine_inr},
+        "kpis": {
+            "active_loans": student["active_borrowed"],
+            "borrow_limit": student["borrow_limit"],
+            "waiting_reservations": sum(1 for r in my_reservations if r["status"] == "WAITING"),
+            "pending_fine_inr": fine_inr,
+            "is_eligible": student["is_eligible"] and not student["has_overdue"],
+        },
+        "my_borrowings": my_borrowings,
+        "my_reservations": my_reservations,
+        "books": books_enriched,
+        "recommended_books": recs[:5],
+        "eligibility_summary": {
+            "P_eligible_under_limit": p_val,
+            "R_has_overdue": r_val,
+            "can_borrow_available": p_val and not r_val,
+        },
+        "_backend_trace": trace,
+    }
+
+
+@app.post("/api/library/reservations/{reservation_id}/cancel")
+def cancel_reservation(reservation_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = db.query(Reservation).filter(Reservation.id == reservation_id).first()
+    if not res:
+        raise HTTPException(status_code=404, detail="Reservation not found")
+    if res.status != "WAITING":
+        raise HTTPException(status_code=400, detail="Only waiting reservations can be cancelled")
+
+    book_id = res.book_id
+    res.status = "CANCELLED"
+    db.flush()
+
+    remaining = (
+        db.query(Reservation)
+        .filter(Reservation.book_id == book_id, Reservation.status == "WAITING")
+        .order_by(Reservation.priority_rank)
+        .all()
+    )
+    for idx, item in enumerate(remaining, start=1):
+        item.priority_rank = idx
+    db.commit()
+
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path=f"/api/library/reservations/{reservation_id}/cancel",
+        module="Core Library State",
+        handler="backend.main.cancel_reservation",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Cancel Reservation", "detail": f"Marked reservation #{reservation_id} CANCELLED"},
+            {"stage": "2. Re-rank Waitlist", "detail": f"Updated {len(remaining)} remaining queue ranks"},
+        ],
+        sql_ops=[f"UPDATE reservations SET status='CANCELLED' WHERE id={reservation_id};"],
+        request_payload={"reservation_id": reservation_id},
+    )
+    return {"success": True, "message": "Reservation cancelled and waitlist updated.", "overview": overview, "_backend_trace": trace}
+
+
 @app.post("/api/library/students")
 def create_student(req: StudentCreateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     t0 = time.perf_counter()
