@@ -33,7 +33,8 @@
         <div class="muted small" style="margin-bottom:0.45rem;"><strong>Quick Demo Fill:</strong></div>
         <div class="quick-presets" style="margin-bottom:0;">
           <button type="button" class="chip-btn" id="fill-librarian">Librarian</button>
-          <button type="button" class="chip-btn" id="fill-student">Student</button>
+          <button type="button" class="chip-btn" id="fill-student">Student (Eligible)</button>
+          <button type="button" class="chip-btn" id="fill-overdue-student">Student (Overdue)</button>
         </div>
       </div>
     </div>
@@ -46,32 +47,96 @@
         <div class="brand">
           <span class="badge">UE25CS2301</span>
           <div>
-            <h1>Intelligent Library System</h1>
-            <p>Discrete Structures &amp; AI Optimization</p>
+            <h1 id="portal-title">Intelligent Library System</h1>
+            <p id="portal-subtitle">Discrete Structures &amp; AI Optimization</p>
           </div>
         </div>
         <div class="top-actions">
           <span id="live-trace-pill" class="trace-badge hidden">Ready</span>
           <span id="user-badge" class="user-pill"></span>
-          <button id="btn-reset-db" class="btn btn-light btn-sm" type="button">Reset</button>
+          <button id="btn-reset-db" class="btn btn-light btn-sm librarian-only" type="button">Reset</button>
           <button id="btn-logout" class="btn btn-outline btn-sm" type="button">Logout</button>
         </div>
       </header>
 
       <nav class="nav-bar" id="main-tabs">
-        <button class="nav-btn active" data-tab="overview">Library Desk</button>
-        <button class="nav-btn" data-tab="unit1">1. Logic</button>
-        <button class="nav-btn" data-tab="unit2">2. Counting</button>
-        <button class="nav-btn" data-tab="unit3">3. Relations</button>
-        <button class="nav-btn" data-tab="unit4">4. Forecasts</button>
-        <button class="nav-btn" data-tab="unit5">5. Graphs</button>
-        <button class="nav-btn" data-tab="unit6">6. Optimizer</button>
-        <button class="nav-btn" data-tab="backend">API &amp; DB</button>
+        <!-- Librarian Tabs -->
+        <button class="nav-btn librarian-only active" data-tab="overview">Librarian Desk</button>
+        <button class="nav-btn librarian-only" data-tab="unit1">1. Logic</button>
+        <button class="nav-btn librarian-only" data-tab="unit2">2. Counting</button>
+        <button class="nav-btn librarian-only" data-tab="unit3">3. Relations</button>
+        <button class="nav-btn librarian-only" data-tab="unit4">4. Forecasts</button>
+        <button class="nav-btn librarian-only" data-tab="unit5">5. Graphs</button>
+        <button class="nav-btn librarian-only" data-tab="unit6">6. Optimizer</button>
+        <button class="nav-btn librarian-only" data-tab="backend">API &amp; DB</button>
+
+        <!-- Student Tabs -->
+        <button class="nav-btn student-only hidden" data-tab="student-home">My Dashboard</button>
+        <button class="nav-btn student-only hidden" data-tab="student-browse">Browse &amp; Reserve</button>
+        <button class="nav-btn student-only hidden" data-tab="student-eligibility">My Eligibility</button>
       </nav>
     </div>
 
     <main class="container">
-      <!-- LIBRARY DESK -->
+      <!-- STUDENT PORTAL: MY DASHBOARD -->
+      <section id="tab-student-home" class="panel">
+        <div class="page-intro">
+          <h2 id="stu-welcome">Student Dashboard</h2>
+          <p id="stu-profile-line" class="muted"></p>
+        </div>
+
+        <div class="stats-row" id="stu-kpis"></div>
+        <div id="stu-notice-banner"></div>
+
+        <div class="card">
+          <h3>Quick Actions</h3>
+          <div class="btn-row" style="margin:0;">
+            <button class="btn btn-primary" id="btn-stu-go-browse" type="button">Browse &amp; Reserve Books</button>
+            <button class="btn btn-outline" id="btn-stu-go-elig" type="button">Check My Eligibility</button>
+          </div>
+        </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Your Issued Books</h3>
+            <div class="table-box" id="stu-borrowings-table"></div>
+          </div>
+          <div class="card">
+            <h3>Your Reservations</h3>
+            <div class="table-box" id="stu-reservations-table"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Recommended for You (AI Utility Ranking)</h3>
+          <div id="stu-action-feedback" class="alert hidden" style="margin-bottom:0.75rem;"></div>
+          <div class="table-box" id="stu-recommendations-table"></div>
+        </div>
+      </section>
+
+      <!-- STUDENT PORTAL: BROWSE & RESERVE -->
+      <section id="tab-student-browse" class="panel">
+        <div class="page-intro">
+          <h2>Browse &amp; Reserve Books</h2>
+          <p>Borrow available titles or join the reservation waitlist for out-of-stock books.</p>
+        </div>
+        <div class="card">
+          <input type="text" id="stu-book-search" placeholder="Search by title, author, ISBN, or category..." style="width:100%;margin-bottom:0.75rem;" />
+          <div id="stu-browse-feedback" class="alert hidden" style="margin-bottom:0.75rem;"></div>
+          <div class="table-box" id="stu-books-table"></div>
+        </div>
+      </section>
+
+      <!-- STUDENT PORTAL: MY ELIGIBILITY -->
+      <section id="tab-student-eligibility" class="panel">
+        <div class="page-intro">
+          <h2>My Borrowing Eligibility (Unit 1 Logic)</h2>
+          <p>Live evaluation of your enrollment, borrow limit, and overdue status.</p>
+        </div>
+        <div class="card" id="stu-eligibility-card"></div>
+      </section>
+
+      <!-- LIBRARIAN DESK -->
       <section id="tab-overview" class="panel active">
         <div class="stats-row" id="overview-kpis"></div>
 

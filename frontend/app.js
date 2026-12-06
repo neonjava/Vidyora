@@ -4,7 +4,9 @@ const state = {
   token: localStorage.getItem("lib_token") || null,
   user: null,
   overview: null,
+  studentDash: null,
   bookQuery: "",
+  stuBookQuery: "",
 };
 
 const PALETTE = {
@@ -77,9 +79,27 @@ function showLogin() {
 
 function showApp(user) {
   state.user = user;
+  const isStudent = user.role === "STUDENT";
   document.getElementById("user-badge").textContent = `${user.name} (${user.role})`;
+  document.getElementById("portal-title").textContent = isStudent ? "Student Library Portal" : "Librarian Control Desk";
+  document.getElementById("portal-subtitle").textContent = isStudent
+    ? "Personal Loans, Reservations & Book Discovery"
+    : "Discrete Structures & AI Optimization";
+
+  document.querySelectorAll(".librarian-only").forEach((el) => el.classList.toggle("hidden", isStudent));
+  document.querySelectorAll(".student-only").forEach((el) => el.classList.toggle("hidden", !isStudent));
+
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
+  switchTab(isStudent ? "student-home" : "overview");
+}
+
+async function loadRoleHome(user) {
+  if (user.role === "STUDENT") {
+    await loadStudentDashboard();
+  } else {
+    await loadOverview();
+  }
 }
 
 async function restoreSession() {
@@ -90,7 +110,7 @@ async function restoreSession() {
   try {
     const res = await api("GET", "/api/auth/me");
     showApp(res.user);
-    await loadOverview();
+    await loadRoleHome(res.user);
     return true;
   } catch {
     state.token = null;
@@ -111,7 +131,7 @@ async function handleLoginSubmit(e) {
     state.token = res.token;
     localStorage.setItem("lib_token", res.token);
     showApp(res.user);
-    await loadOverview();
+    await loadRoleHome(res.user);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
@@ -129,7 +149,196 @@ async function handleLogout() {
 }
 
 // =========================================================================
-// LIBRARY DESK
+// STUDENT PORTAL
+// =========================================================================
+async function loadStudentDashboard() {
+  if (!state.user || !state.user.student_id) return;
+  const data = await api("GET", `/api/library/student-dashboard/${state.user.student_id}`);
+  state.studentDash = data;
+  renderStudentDashboard(data);
+}
+
+function renderStudentBooks(books) {
+  const q = state.stuBookQuery.trim().toLowerCase();
+  const filtered = q
+    ? books.filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) ||
+          b.author.toLowerCase().includes(q) ||
+          b.isbn.toLowerCase().includes(q) ||
+          b.category_code.toLowerCase().includes(q)
+      )
+    : books;
+
+  document.getElementById("stu-books-table").innerHTML = `
+    <table>
+      <thead><tr><th>Book &amp; Author</th><th>Category</th><th>Available</th><th>Action</th></tr></thead>
+      <tbody>
+        ${filtered
+          .map((b) => {
+            let actBtn = "";
+            if (b.already_borrowed) {
+              actBtn = `<span class="pill pill-ok">Borrowed ✓</span>`;
+            } else if (b.already_reserved) {
+              actBtn = `<span class="pill pill-warn">Waitlisted ✓</span>`;
+            } else if (b.available_copies > 0) {
+              actBtn = `<button class="btn btn-sm btn-primary" onclick="studentBorrowOrReserve(${b.id}, true)">Borrow</button>`;
+            } else {
+              actBtn = `<button class="btn btn-sm btn-outline" onclick="studentBorrowOrReserve(${b.id}, false)">Reserve</button>`;
+            }
+            return `
+              <tr>
+                <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
+                <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
+                <td>${b.available_copies > 0 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>` : `<span class="pill pill-err">Out of stock</span>`}</td>
+                <td>${actBtn}</td>
+              </tr>
+            `;
+          })
+          .join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function renderStudentDashboard(data) {
+  const stu = data.student;
+  const k = data.kpis;
+  const fmtDate = (iso) => (iso ? new Date(iso).toLocaleDateString() : "—");
+
+  document.getElementById("stu-welcome").textContent = `Welcome, ${stu.name}`;
+  document.getElementById("stu-profile-line").textContent = `USN: ${stu.usn} · Card: ${stu.card_id} · Dept: ${stu.department} (Sem ${stu.semester})`;
+
+  document.getElementById("stu-kpis").innerHTML = `
+    <div class="stat-card"><div class="stat-label">Issued Books</div><div class="stat-value">${k.active_loans} / ${k.borrow_limit}</div></div>
+    <div class="stat-card"><div class="stat-label">My Reservations</div><div class="stat-value stat-accent">${k.waiting_reservations}</div></div>
+    <div class="stat-card"><div class="stat-label">Pending Fines</div><div class="stat-value" style="color:${k.pending_fine_inr ? PALETTE.coral : PALETTE.emerald}">₹${k.pending_fine_inr}</div></div>
+    <div class="stat-card"><div class="stat-label">Account Status</div><div class="stat-value" style="font-size:1.2rem;color:${k.is_eligible ? PALETTE.emerald : PALETTE.coral}">${k.is_eligible ? "Eligible" : "Action Needed"}</div></div>
+  `;
+
+  const noticeEl = document.getElementById("stu-notice-banner");
+  if (stu.has_overdue) {
+    noticeEl.innerHTML = `<div class="alert alert-err" style="margin-bottom:1rem;"><strong>Overdue Notice:</strong> You have ${stu.overdue_days} overdue day(s) (Pending Fine: ₹${k.pending_fine_inr}). Please return overdue books at the desk to restore borrowing eligibility.</div>`;
+  } else if (!stu.is_eligible) {
+    noticeEl.innerHTML = `<div class="alert alert-err" style="margin-bottom:1rem;"><strong>Account Blocked:</strong> Please contact the librarian to reactivate borrowing privileges.</div>`;
+  } else {
+    noticeEl.innerHTML = "";
+  }
+
+  document.getElementById("stu-borrowings-table").innerHTML = data.my_borrowings.length
+    ? `<table>
+        <thead><tr><th>Book</th><th>Issued</th><th>Due Date</th><th>Status</th></tr></thead>
+        <tbody>
+          ${data.my_borrowings
+            .map(
+              (br) => `
+            <tr>
+              <td><strong>${esc(br.book_title)}</strong></td>
+              <td>${fmtDate(br.issued_at)}</td>
+              <td>${fmtDate(br.due_at)}</td>
+              <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
+            </tr>
+          `
+            )
+            .join("")}
+        </tbody>
+      </table>`
+    : `<div class="alert muted">You have no borrowing records yet.</div>`;
+
+  document.getElementById("stu-reservations-table").innerHTML = data.my_reservations.length
+    ? `<table>
+        <thead><tr><th>Rank</th><th>Book</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>
+          ${data.my_reservations
+            .map(
+              (rs) => `
+            <tr>
+              <td><strong>#${rs.priority_rank}</strong></td>
+              <td>${esc(rs.book_title)}</td>
+              <td><span class="pill ${rs.status === "WAITING" ? "pill-warn" : rs.status === "CANCELLED" ? "pill-err" : "pill-ok"}">${esc(rs.status)}</span></td>
+              <td>${rs.status === "WAITING" ? `<button class="btn btn-sm btn-light" onclick="cancelReservation(${rs.id})">Cancel</button>` : "—"}</td>
+            </tr>
+          `
+            )
+            .join("")}
+        </tbody>
+      </table>`
+    : `<div class="alert muted">No active reservations.</div>`;
+
+  const bookMap = Object.fromEntries(data.books.map((b) => [b.id, b]));
+  document.getElementById("stu-recommendations-table").innerHTML = `
+    <table>
+      <thead><tr><th>#</th><th>Title</th><th>Category</th><th>Available</th><th>Action</th></tr></thead>
+      <tbody>
+        ${data.recommended_books
+          .map((rec, idx) => {
+            const bk = bookMap[rec.book_id] || rec;
+            const act = bk.already_borrowed
+              ? `<span class="pill pill-ok">Borrowed</span>`
+              : bk.already_reserved
+              ? `<span class="pill pill-warn">Waitlisted</span>`
+              : bk.available_copies > 0
+              ? `<button class="btn btn-sm btn-primary" onclick="studentBorrowOrReserve(${rec.book_id}, true)">Borrow</button>`
+              : `<button class="btn btn-sm btn-outline" onclick="studentBorrowOrReserve(${rec.book_id}, false)">Reserve</button>`;
+            return `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(rec.title)}</td><td><span class="pill pill-info">${esc(rec.category_code)}</span></td><td>${rec.available_copies}/${rec.total_copies}</td><td>${act}</td></tr>`;
+          })
+          .join("")}
+      </tbody>
+    </table>
+  `;
+
+  renderStudentBooks(data.books);
+
+  const el = data.eligibility_summary;
+  document.getElementById("stu-eligibility-card").innerHTML = `
+    <div class="alert ${el.can_borrow_available ? "alert-ok" : "alert-err"}" style="margin-bottom:0.85rem;">
+      <strong>Overall Status:</strong> ${el.can_borrow_available ? "Eligible to Borrow & Reserve Books" : "Borrowing Currently Restricted"}
+    </div>
+    <div class="three-col">
+      <div class="subcard">
+        <h4>Proposition P (Eligible &amp; Under Limit)</h4>
+        <div class="formula">P = ${pill(el.P_eligible_under_limit)} · Loans: ${k.active_loans}/${k.borrow_limit}</div>
+      </div>
+      <div class="subcard">
+        <h4>Proposition R (Overdue Penalty)</h4>
+        <div class="formula">R = ${pill(!el.R_has_overdue, "Clear (False)", `Overdue (${stu.overdue_days}d)`)} · Fine: ₹${k.pending_fine_inr}</div>
+      </div>
+      <div class="subcard">
+        <h4>Rule Applied: (P ∧ ¬R) ∧ Q ∧ ¬S</h4>
+        <div class="formula">Borrow Available: ${pill(el.can_borrow_available, "Allowed", "Blocked")}</div>
+      </div>
+    </div>
+  `;
+}
+
+window.studentBorrowOrReserve = async function (book_id, isAvailable) {
+  if (!state.user || !state.user.student_id) return;
+  const endpoint = isAvailable ? "/api/library/issue" : "/api/library/reserve";
+  const res = await api("POST", endpoint, { student_id: state.user.student_id, book_id });
+  ["stu-action-feedback", "stu-browse-feedback"].forEach((id) => {
+    const fb = document.getElementById(id);
+    if (fb) {
+      fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
+      fb.textContent = res.message;
+      fb.classList.remove("hidden");
+    }
+  });
+  await loadStudentDashboard();
+};
+
+window.cancelReservation = async function (reservation_id) {
+  const res = await api("POST", `/api/library/reservations/${reservation_id}/cancel`, {});
+  const fb = document.getElementById("stu-action-feedback");
+  if (fb) {
+    fb.className = "alert alert-warn";
+    fb.textContent = res.message;
+    fb.classList.remove("hidden");
+  }
+  await loadStudentDashboard();
+};
+
+// =========================================================================
+// LIBRARY DESK (LIBRARIAN)
 // =========================================================================
 async function loadOverview() {
   const data = await api("GET", "/api/library/overview");
@@ -1176,6 +1385,16 @@ window.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("fill-student").addEventListener("click", () => {
     document.getElementById("login-username").value = "4GM24CS001";
     document.getElementById("login-password").value = "student123";
+  });
+  document.getElementById("fill-overdue-student").addEventListener("click", () => {
+    document.getElementById("login-username").value = "4GM24AI008";
+    document.getElementById("login-password").value = "student123";
+  });
+  document.getElementById("btn-stu-go-browse").addEventListener("click", () => switchTab("student-browse"));
+  document.getElementById("btn-stu-go-elig").addEventListener("click", () => switchTab("student-eligibility"));
+  document.getElementById("stu-book-search").addEventListener("input", (e) => {
+    state.stuBookQuery = e.target.value;
+    if (state.studentDash) renderStudentBooks(state.studentDash.books);
   });
   document.getElementById("btn-logout").addEventListener("click", handleLogout);
 
