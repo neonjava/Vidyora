@@ -39,16 +39,24 @@ def analyze_relations_and_functions(
                     "status": br["status"],
                 })
 
-    # Book-Category relation B x C
+    # Book-Category relation B x C, Book-Author relation B x A, and Author-Category A x C
     book_category_pairs = [
         {"book_isbn": b["isbn"], "book_title": b["title"], "category_code": b["category_code"]}
         for b in books
     ]
+    authors_list = sorted({b["author"] for b in books})
+    book_author_pairs = [
+        {"book_isbn": b["isbn"], "book_title": b["title"], "author": b["author"]}
+        for b in books
+    ]
+    author_category_pairs = sorted(
+        {(b["author"], b["category_code"]) for b in books}
+    )
 
     # 2. Functions: Injective, Surjective, Bijective, Composition & Inverse
     # f: Student USN -> Card ID (Bijective)
-    # g: Card ID -> Department (Surjective onto active departments, NOT injective)
-    # h: Book Title -> Category Code (Surjective onto used categories, NOT injective)
+    # g: Card ID -> Department (Surjective onto active departments, NOT injective if >=2 students share dept)
+    # h: Book ISBN -> Category Code (Surjective onto all categories only if every category has >=1 book)
     usn_to_card = {s["usn"]: s["card_id"] for s in students}
     card_to_usn = {s["card_id"]: s["usn"] for s in students}
     card_to_dept = {s["card_id"]: s["department"] for s in students}
@@ -60,6 +68,12 @@ def analyze_relations_and_functions(
     unique_depts = sorted({s["department"] for s in students})
     g_injective = len(set(card_to_dept.values())) == len(card_to_dept)
     g_surjective = set(card_to_dept.values()) == set(unique_depts)
+
+    isbn_to_cat = {b["isbn"]: b["category_code"] for b in books}
+    cat_to_section = {c["code"]: c["section"] for c in categories}
+    all_cat_codes = {c["code"] for c in categories}
+    h_injective = len(set(isbn_to_cat.values())) == len(isbn_to_cat)
+    h_surjective = set(isbn_to_cat.values()) == all_cat_codes
 
     selected_student = student_map.get(custom_student_id) if custom_student_id else (students[0] if students else None)
     composition_demo = None
@@ -83,6 +97,15 @@ def analyze_relations_and_functions(
                     "inverse_usn": card_to_usn[usn_to_card[s["usn"]]],
                 }
                 for s in students
+            ],
+            "book_mapping_sample": [
+                {
+                    "isbn": b["isbn"],
+                    "title": b["title"],
+                    "category": isbn_to_cat[b["isbn"]],
+                    "wing_section": cat_to_section.get(isbn_to_cat[b["isbn"]], ""),
+                }
+                for b in books[:5]
             ],
         }
 
@@ -115,10 +138,9 @@ def analyze_relations_and_functions(
             elif relation_mode == "same_semester":
                 rel = si["semester"] == sj["semester"]
             elif relation_mode == "senior_or_equal":
-                rel = (si["semester"] <= sj["semester"]) and (i == j or si["semester"] < sj["semester"] or si["usn"] <= sj["usn"])
-                # Strict partial order: same person OR strictly lower semester
+                # Partial order: same person OR strictly lower semester
                 rel = (i == j) or (si["semester"] < sj["semester"])
-            else:  # borrow_limit_leq (preorder, wait: make antisymmetric by tie-break or same_department)
+            else:  # borrow_limit_leq: same person OR strictly lower borrow limit
                 rel = (i == j) or (si["borrow_limit"] < sj["borrow_limit"])
             if rel:
                 matrix[i][j] = 1
@@ -212,13 +234,34 @@ def analyze_relations_and_functions(
         for c in categories
     ]
 
+    # Priority-Level Partial Order Hasse Diagram (Archive <= Reference <= Standard <= Core <= High-Demand)
+    priority_nodes = [
+        {"code": "Archive", "name": "Archival Preservation", "tier": 1, "section": "Wing E - Archive"},
+        {"code": "Reference", "name": "In-Library Reference", "tier": 2, "section": "Wing C/D"},
+        {"code": "Standard", "name": "Standard Circulation", "tier": 3, "section": "General"},
+        {"code": "Core", "name": "Core Syllabus Textbook", "tier": 4, "section": "Wing B - Theory"},
+        {"code": "High-Demand", "name": "High-Demand Reserve", "tier": 5, "section": "Reserve Desk"},
+    ]
+    priority_edges = [
+        {"from": "Archive", "to": "Reference"},
+        {"from": "Reference", "to": "Standard"},
+        {"from": "Standard", "to": "Core"},
+        {"from": "Core", "to": "High-Demand"},
+    ]
+
     return {
         "cartesian_products": {
             "S_cardinality": len(students),
             "B_cardinality": len(books),
+            "A_cardinality": len(authors_list),
+            "C_cardinality": len(categories),
             "S_cross_B_size": cartesian_size,
+            "B_cross_C_size": len(books) * len(categories),
+            "B_cross_A_size": len(books) * len(authors_list),
             "borrowing_relation_R_pairs": active_or_all_pairs,
             "book_category_pairs": book_category_pairs,
+            "book_author_pairs": book_author_pairs,
+            "author_category_pairs": [{"author": a, "category_code": c} for a, c in author_category_pairs],
         },
         "functions_analysis": {
             "f_student_to_card": {
@@ -234,6 +277,13 @@ def analyze_relations_and_functions(
                 "surjective": g_surjective,
                 "bijective": g_injective and g_surjective,
                 "invertible": g_injective and g_surjective,
+            },
+            "h_book_to_category": {
+                "definition": "h: Book(ISBN) → Category(Code)",
+                "injective": h_injective,
+                "surjective": h_surjective,
+                "bijective": h_injective and h_surjective,
+                "invertible": h_injective and h_surjective,
             },
             "composition_and_inverse": composition_demo,
         },
@@ -276,5 +326,10 @@ def analyze_relations_and_functions(
             "covering_edges": hasse_edges,
             "poset_matrix": poset_matrix,
             "category_codes": cat_codes,
+        },
+        "priority_hasse_diagram": {
+            "poset_name": "Book Priority Level Partial Order (Archive ⪯ Reference ⪯ Standard ⪯ Core ⪯ High-Demand)",
+            "nodes": priority_nodes,
+            "covering_edges": priority_edges,
         },
     }

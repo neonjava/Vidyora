@@ -105,10 +105,52 @@ def evaluate_rules(p: bool, q: bool, r: bool, s: bool, action: str = "ISSUE") ->
     else:  # RETURN
         inference_steps.append({
             "step": "Premise 1 (Return Obligation)",
-            "formula": "ActiveLoan → (AllowReturn ∧ (Q' := True) ∧ (R' := False if cleared))",
+            "formula": "ActiveLoan → (AllowReturn ∧ (Q' := True))",
             "value": "RETURN ACCEPTED",
             "rule": "Hypothetical Syllogism",
         })
+        if r:
+            inference_steps.append({
+                "step": "Premise 2 (Overdue Clearance)",
+                "formula": "AllowReturn ∧ R → ClearPenalty (R' := False if no other overdue loans)",
+                "value": "OVERDUE FLAG CLEARED ON RETURN",
+                "rule": "Modus Ponens (MP)",
+            })
+        if s:
+            inference_steps.append({
+                "step": "Premise 3 (Waitlist Dispatch)",
+                "formula": "AllowReturn ∧ S → NotifyWaitlistRank1",
+                "value": "NEXT WAITLIST STUDENT ELIGIBLE FOR ISSUE",
+                "rule": "Modus Ponens (MP)",
+            })
+
+    # Formal Rules of Inference summary demonstrating all core rules on current state
+    rules_of_inference_matrix = [
+        {
+            "rule": "Modus Ponens (MP)",
+            "schema": "((P ∧ Q ∧ ¬R ∧ ¬S) → AllowIssue), (P ∧ Q ∧ ¬R ∧ ¬S) ⊢ AllowIssue",
+            "applies": can_issue,
+            "outcome": "AllowIssue = True" if can_issue else "Antecedent not satisfied",
+        },
+        {
+            "rule": "Modus Tollens (MT)",
+            "schema": "((P ∧ Q ∧ ¬R ∧ ¬S) → AllowIssue), ¬AllowIssue ⊢ ¬P ∨ ¬Q ∨ R ∨ S",
+            "applies": not can_issue,
+            "outcome": "Issue blocked; at least one disqualifier holds" if not can_issue else "Not triggered (issue valid)",
+        },
+        {
+            "rule": "Disjunctive Syllogism (DS)",
+            "schema": "(¬Q ∨ S), Q ⊢ S  (or (¬Q ∨ S), ¬S ⊢ ¬Q)",
+            "applies": (not q) or s,
+            "outcome": "Waitlist reservation path active" if ((not q) or s) else "Copy free & unreserved",
+        },
+        {
+            "rule": "Hypothetical Syllogism (HS)",
+            "schema": "(ActiveLoan → ReturnAllowed), (ReturnAllowed → InventoryRestored) ⊢ ActiveLoan → InventoryRestored",
+            "applies": True,
+            "outcome": "Return always restores available_copies by +1",
+        },
+    ]
 
     # Simplification demonstration using Laws of Logic
     simplification_chain = [
@@ -186,5 +228,6 @@ def evaluate_rules(p: bool, q: bool, r: bool, s: bool, action: str = "ISSUE") ->
         "simplification_chain": simplification_chain,
         "equivalence_tautology_verified": tautology_verified,
         "inference_steps": inference_steps,
+        "rules_of_inference_summary": rules_of_inference_matrix,
         "truth_table": truth_table,
     }

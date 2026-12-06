@@ -94,6 +94,24 @@ def compute_counting(
             "Assume P(k): ∑_{i=1}^k i = k(k+1)/2. "
             "Then ∑_{i=1}^{k+1} i = k(k+1)/2 + (k+1) = (k+1)(k+2)/2 = P(k+1)."
         )
+    elif induction_formula == "sum_of_squares":
+        # Sum_{i=1}^n i^2 = n(n+1)(2n+1)/6 (multi-tier shelf rack capacity)
+        statement = "P(n): ∑_{i=1}^{n} i² = n(n + 1)(2n + 1) / 6 (Hierarchical shelf rack capacity)"
+        base_lhs, base_rhs = 1, 1
+        running = 0
+        for k in range(1, induction_n + 1):
+            running += k * k
+            rhs = k * (k + 1) * (2 * k + 1) // 6
+            induction_steps.append({
+                "n": k,
+                "lhs": running,
+                "rhs": rhs,
+                "verified": running == rhs,
+            })
+        inductive_step_proof = (
+            "Assume P(k): ∑_{i=1}^k i² = k(k+1)(2k+1)/6. "
+            "Adding (k+1)² yields (k+1)[k(2k+1) + 6(k+1)]/6 = (k+1)(k+2)(2k+3)/6 = P(k+1)."
+        )
     else:
         # Sum_{k=0}^n C(n, k) = 2^n (Total possible subset selections of n books)
         statement = "P(n): ∑_{k=0}^{n} C(n, k) = 2^n (Total distinct book-bundle subsets from n titles)"
