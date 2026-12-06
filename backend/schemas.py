@@ -11,6 +11,25 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=60)
 
 
+class StudentCreateRequest(BaseModel):
+    usn: str = Field(..., min_length=3, max_length=20)
+    card_id: str = Field(..., min_length=3, max_length=20)
+    name: str = Field(..., min_length=2, max_length=100)
+    department: str = Field(..., min_length=2, max_length=50)
+    semester: int = Field(default=3, ge=1, le=8)
+    borrow_limit: int = Field(default=4, ge=1, le=10)
+
+
+class BookCreateRequest(BaseModel):
+    isbn: str = Field(..., min_length=5, max_length=20)
+    title: str = Field(..., min_length=2, max_length=150)
+    author: str = Field(..., min_length=2, max_length=100)
+    category_code: str = Field(..., min_length=3, max_length=20)
+    total_copies: int = Field(default=3, ge=1, le=50)
+    demand_score: int = Field(default=80, ge=1, le=100)
+    priority_level: str = Field(default="Core")
+
+
 class LibraryActionRequest(BaseModel):
     student_id: int = Field(..., ge=1)
     book_id: int = Field(..., ge=1)
@@ -69,8 +88,8 @@ class GraphRequest(BaseModel):
 
 
 class OptimizationRequest(BaseModel):
-    a: float = Field(default=2.0, ge=0.1, le=20.0)
-    b: float = Field(default=1.5, ge=0.1, le=20.0)
+    a: float = Field(default=2.0, ge=-20.0, le=20.0)
+    b: float = Field(default=1.5, ge=-20.0, le=20.0)
     c: float = Field(default=0.8, ge=-10.0, le=10.0)
     x0: float = 6.0
     y0: float = 4.0

@@ -37,6 +37,7 @@ from backend.engines import (
     unit6_optimization,
 )
 from backend.schemas import (
+    BookCreateRequest,
     CombinatoricsRequest,
     GraphRequest,
     LibraryActionRequest,
@@ -46,6 +47,7 @@ from backend.schemas import (
     RecurrenceRequest,
     RelationsRequest,
     ReturnActionRequest,
+    StudentCreateRequest,
 )
 
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
@@ -585,6 +587,117 @@ def reserve_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Di
     }
 
 
+@app.post("/api/library/students")
+def create_student(req: StudentCreateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    existing = (
+        db.query(Student)
+        .filter((Student.usn == req.usn.strip().upper()) | (Student.card_id == req.card_id.strip().upper()))
+        .first()
+    )
+    if existing:
+        raise HTTPException(status_code=400, detail="Student USN or Card ID already exists")
+
+    stu = Student(
+        usn=req.usn.strip().upper(),
+        card_id=req.card_id.strip().upper(),
+        name=req.name.strip(),
+        department=req.department.strip(),
+        semester=req.semester,
+        is_eligible=True,
+        has_overdue=False,
+        overdue_days=0,
+        borrow_limit=req.borrow_limit,
+    )
+    db.add(stu)
+    db.commit()
+    db.refresh(stu)
+
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/students",
+        module="Core Library State",
+        handler="backend.main.create_student",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic Validation", "detail": f"Validated USN={stu.usn}, Card={stu.card_id}"},
+            {"stage": "2. SQLite Insert", "detail": f"Inserted student '{stu.name}' into students table"},
+        ],
+        sql_ops=[f"INSERT INTO students (usn, card_id, name, department) VALUES ('{stu.usn}', '{stu.card_id}', '{stu.name}', '{stu.department}');"],
+        request_payload=req.model_dump(),
+    )
+    return {"success": True, "message": f"Registered student {stu.name} ({stu.usn}).", "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/books")
+def create_book(req: BookCreateRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    cat = db.query(Category).filter(Category.code == req.category_code.strip().upper()).first()
+    if not cat:
+        raise HTTPException(status_code=400, detail="Invalid category_code")
+    if db.query(Book).filter(Book.isbn == req.isbn.strip()).first():
+        raise HTTPException(status_code=400, detail="Book ISBN already exists")
+
+    bk = Book(
+        isbn=req.isbn.strip(),
+        title=req.title.strip(),
+        author=req.author.strip(),
+        category_code=cat.code,
+        section=cat.section,
+        total_copies=req.total_copies,
+        available_copies=req.total_copies,
+        demand_score=req.demand_score,
+        priority_level=req.priority_level.strip(),
+    )
+    db.add(bk)
+    db.commit()
+    db.refresh(bk)
+
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/books",
+        module="Core Library State",
+        handler="backend.main.create_book",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Pydantic & FK Check", "detail": f"Verified category {cat.code} & unique ISBN {bk.isbn}"},
+            {"stage": "2. SQLite Insert", "detail": f"Added '{bk.title}' ({bk.total_copies} copies) to {cat.section}"},
+        ],
+        sql_ops=[f"INSERT INTO books (isbn, title, author, category_code, total_copies) VALUES ('{bk.isbn}', '{bk.title}', '{bk.author}', '{bk.category_code}', {bk.total_copies});"],
+        request_payload=req.model_dump(),
+    )
+    return {"success": True, "message": f"Added book '{bk.title}' to catalog.", "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/students/{student_id}/toggle-eligibility")
+def toggle_student_eligibility(student_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    student.is_eligible = not student.is_eligible
+    db.commit()
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path=f"/api/library/students/{student_id}/toggle-eligibility",
+        module="Core Library State",
+        handler="backend.main.toggle_student_eligibility",
+        start_ts=t0,
+        stages=[{"stage": "1. Eligibility Toggle", "detail": f"{student.usn} is_eligible -> {student.is_eligible}"}],
+        sql_ops=[f"UPDATE students SET is_eligible = {student.is_eligible} WHERE id = {student_id};"],
+        request_payload={"student_id": student_id},
+    )
+    return {
+        "success": True,
+        "message": f"{student.name} ({student.usn}) is now {'Eligible' if student.is_eligible else 'Blocked'}.",
+        "overview": overview,
+        "_backend_trace": trace,
+    }
+
+
 @app.post("/api/library/reset")
 def reset_library_data(db: Session = Depends(get_db)) -> Dict[str, Any]:
     t0 = time.perf_counter()
@@ -760,8 +873,9 @@ def run_unit5_graphs(req: GraphRequest, db: Session = Depends(get_db)) -> Dict[s
 
 
 @app.post("/api/units/6-optimization")
-def run_unit6_optimization(req: OptimizationRequest) -> Dict[str, Any]:
+def run_unit6_optimization(req: OptimizationRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     t0 = time.perf_counter()
+    overview = _serialize_overview(db)
     res = unit6_optimization.run_optimization_suite(
         a=req.a,
         b=req.b,
@@ -777,6 +891,7 @@ def run_unit6_optimization(req: OptimizationRequest) -> Dict[str, Any]:
         price_y=req.price_y,
         alpha=req.alpha,
         beta=req.beta,
+        books=overview["books"],
     )
     res["_backend_trace"] = _record_trace(
         method="POST",
