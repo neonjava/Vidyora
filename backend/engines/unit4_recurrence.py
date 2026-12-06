@@ -168,7 +168,9 @@ def compute_recurrence_suite(
     """Run full Unit 4 recurrence modeling suite."""
     return {
         "first_order_inventory": solve_first_order(first_a0, first_c, first_d, periods),
+        "first_order_reservations": solve_first_order(max(2.0, round(second_a0, 1)), 0.75, 4.0, periods),
         "second_order_demand": solve_second_order(second_c1, second_c2, second_a0, second_a1, periods),
         "repeated_root_benchmark": solve_second_order(4.0, -4.0, 2.0, 6.0, min(periods, 8)),
+        "counting_recurrence_fibonacci": solve_second_order(1.0, 1.0, 1.0, 2.0, min(periods, 10)),
         "catalog_search_recurrence": analyze_search_recurrence(catalog_size),
     }

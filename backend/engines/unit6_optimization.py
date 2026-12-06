@@ -18,6 +18,38 @@ import math
 from typing import Any, Dict, List
 
 
+def rank_book_recommendations(
+    books: List[Dict[str, Any]] | None = None,
+    alpha: float = 0.6,
+    beta: float = 0.4,
+) -> List[Dict[str, Any]]:
+    """Compute multivariable utility/recommendation score R(d, avail) = alpha*(d/100) + beta*(avail/total) + 0.15*priority_bonus."""
+    if not books:
+        return []
+    total_w = max(1e-9, alpha + beta)
+    w_d = alpha / total_w
+    w_a = beta / total_w
+    prio_bonus = {"High-Demand": 1.0, "Core": 0.85, "Reference": 0.65, "Standard": 0.5, "Archive": 0.35}
+    ranked = []
+    for b in books:
+        d_norm = b["demand_score"] / 100.0
+        a_norm = b["available_copies"] / max(1, b["total_copies"])
+        p_norm = prio_bonus.get(b.get("priority_level", "Standard"), 0.5)
+        score = w_d * d_norm + w_a * a_norm + 0.2 * p_norm
+        ranked.append({
+            "book_id": b["id"],
+            "title": b["title"],
+            "category_code": b["category_code"],
+            "demand_score": b["demand_score"],
+            "available_copies": b["available_copies"],
+            "total_copies": b["total_copies"],
+            "recommendation_score": round(score, 4),
+            "gradient_weights": [round(w_d, 3), round(w_a, 3), 0.2],
+        })
+    ranked.sort(key=lambda r: r["recommendation_score"], reverse=True)
+    return ranked
+
+
 def run_optimization_suite(
     a: float = 2.0,
     b: float = 1.5,
@@ -33,6 +65,7 @@ def run_optimization_suite(
     price_y: float = 4.0,
     alpha: float = 0.6,
     beta: float = 0.4,
+    books: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """Compute multivariable calculus, Hessian convexity, Lagrange multipliers, and GD trajectories."""
     if learning_rates is None:
@@ -71,15 +104,23 @@ def run_optimization_suite(
 
     if eig1 > 0 and eig2 > 0:
         classification = "Positive Definite (Strictly Convex — Unique Global Minimum)"
+        extremum_type = "Unique Global Minimum at (x₀, y₀)"
         is_convex = True
-    elif eig1 >= 0 and eig2 >= 0:
+    elif eig1 >= 0 and eig2 >= 0 and (eig1 > 0 or eig2 > 0):
         classification = "Positive Semidefinite (Convex)"
+        extremum_type = "Weak Global Minimum Line"
         is_convex = True
     elif eig1 < 0 and eig2 < 0:
         classification = "Negative Definite (Strictly Concave — Global Maximum)"
+        extremum_type = "Unique Global Maximum at (x₀, y₀)"
+        is_convex = False
+    elif eig1 * eig2 < 0:
+        classification = "Indefinite (Saddle Point — Non-Convex)"
+        extremum_type = "Saddle Point at (x₀, y₀) (Neither Min nor Max)"
         is_convex = False
     else:
-        classification = "Indefinite (Saddle Point — Non-Convex)"
+        classification = "Degenerate Semidefinite"
+        extremum_type = "Flat / Degenerate Critical Point"
         is_convex = False
 
     grad_at_eval = grad(eval_x, eval_y)
@@ -160,6 +201,7 @@ def run_optimization_suite(
             "eigenvalues": [round(eig1, 4), round(eig2, 4)],
             "is_convex": is_convex,
             "classification": classification,
+            "extremum_type": extremum_type,
             "max_stable_learning_rate": round(max_stable_lr, 4),
             "convex_set_note": (
                 f"Feasible budget simplex {{(x, y) ≥ 0 : {price_x}x + {price_y}y ≤ {budget}}} is a convex polyhedral set "
@@ -177,4 +219,5 @@ def run_optimization_suite(
             "feasible_frontier": feasible_curve,
         },
         "gradient_descent_experiments": gd_experiments,
+        "book_recommendations": rank_book_recommendations(books, alpha=alpha, beta=beta),
     }

@@ -392,9 +392,37 @@ def analyze_graph_suite(
     ]
     in_deg = {u: 0 for u in dir_nodes}
     out_deg = {u: 0 for u in dir_nodes}
+    dir_adj: Dict[str, List[str]] = {u: [] for u in dir_nodes}
     for u, v in dir_edges:
         out_deg[u] += 1
         in_deg[v] += 1
+        dir_adj[u].append(v)
+
+    dir_dist_from_root, dir_parent = _bfs_distances(dir_adj, "CAT-GEN")
+    dir_path_to_arc = _reconstruct_path(dir_parent, "CAT-ARC")
+
+    # Live Bipartite Borrowing & Authorship Graph from SQLite records
+    live_students = students or []
+    live_books = books or []
+    live_borrowings = borrowings or []
+    stu_lookup = {s["id"]: s for s in live_students}
+    bk_lookup = {b["id"]: b for b in live_books}
+    bipartite_edges: List[Dict[str, str]] = []
+    stu_deg: Dict[str, int] = {s["usn"]: 0 for s in live_students}
+    bk_deg: Dict[str, int] = {b["isbn"]: 0 for b in live_books}
+    for br in live_borrowings:
+        s = stu_lookup.get(br["student_id"])
+        b = bk_lookup.get(br["book_id"])
+        if s and b:
+            bipartite_edges.append({
+                "student_usn": s["usn"],
+                "student_name": s["name"],
+                "book_isbn": b["isbn"],
+                "book_title": b["title"],
+                "status": br["status"],
+            })
+            stu_deg[s["usn"]] = stu_deg.get(s["usn"], 0) + 1
+            bk_deg[b["isbn"]] = bk_deg.get(b["isbn"], 0) + 1
 
     # Self-complementary subgraph check on P4 path A-C-D-H
     p4_edges = [("A", "C"), ("C", "D"), ("D", "H")]
@@ -442,6 +470,17 @@ def analyze_graph_suite(
                 for u in dir_nodes
             ],
             "sum_in_equals_sum_out": sum(in_deg.values()) == sum(out_deg.values()) == len(dir_edges),
+            "directed_path_gen_to_arc": dir_path_to_arc,
+            "distance_from_gen": dir_dist_from_root,
+        },
+        "live_bipartite_borrowing_graph": {
+            "graph_type": "Bipartite Graph G = (V_students ∪ V_books, E_borrowings)",
+            "student_vertices": len(live_students),
+            "book_vertices": len(live_books),
+            "edge_count": len(bipartite_edges),
+            "edges": bipartite_edges,
+            "student_degrees": stu_deg,
+            "book_degrees": bk_deg,
         },
         "self_complementary_analysis": self_comp,
         "huffman_prefix_codes": huffman,
