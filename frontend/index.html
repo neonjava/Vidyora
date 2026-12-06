@@ -13,7 +13,7 @@
       <div class="login-brand">
         <span class="badge">GMU · UE25CS2301</span>
         <h1>Intelligent Library System</h1>
-        <p class="muted">Sign in to access circulation desk &amp; mathematical models</p>
+        <p class="muted">Discrete Structures &amp; AI-Based Optimization Prototype</p>
       </div>
 
       <form id="login-form" class="stack">
@@ -30,7 +30,7 @@
       </form>
 
       <div class="demo-creds">
-        <div class="muted small" style="margin-bottom:0.45rem;"><strong>Demo Accounts:</strong></div>
+        <div class="muted small" style="margin-bottom:0.5rem;"><strong>Demo Accounts:</strong></div>
         <div class="quick-presets" style="margin-bottom:0;">
           <button type="button" class="chip-btn" id="fill-librarian">Librarian (librarian / lib123)</button>
           <button type="button" class="chip-btn" id="fill-student">Student (4GM24CS001 / student123)</button>
@@ -46,10 +46,11 @@
         <span class="badge">GMU · UE25CS2301</span>
         <div>
           <h1>Intelligent Library Management System</h1>
-          <p>Discrete Structures &amp; AI-Based Optimization</p>
+          <p>Discrete Structures, Graph Theory &amp; AI Optimization</p>
         </div>
       </div>
       <div class="top-actions">
+        <span id="live-trace-pill" class="trace-badge hidden">API Ready</span>
         <span id="user-badge" class="user-pill"></span>
         <button id="btn-reset-db" class="btn btn-light" type="button">Reset Demo</button>
         <button id="btn-logout" class="btn btn-outline" type="button">Logout</button>
@@ -61,9 +62,10 @@
       <button class="nav-btn" data-tab="unit1">Unit 1: Logic</button>
       <button class="nav-btn" data-tab="unit2">Unit 2: Counting</button>
       <button class="nav-btn" data-tab="unit3">Unit 3: Relations &amp; Hasse</button>
-      <button class="nav-btn" data-tab="unit4">Unit 4: Forecasts</button>
+      <button class="nav-btn" data-tab="unit4">Unit 4: Recurrence</button>
       <button class="nav-btn" data-tab="unit5">Unit 5: Graphs &amp; Codes</button>
       <button class="nav-btn" data-tab="unit6">Unit 6: AI Optimizer</button>
+      <button class="nav-btn" data-tab="backend">Backend Inspector</button>
     </nav>
 
     <main class="container">
@@ -73,9 +75,9 @@
 
         <div class="two-col">
           <div class="card">
-            <h3>Issue or Reserve a Book</h3>
+            <h3>Circulation Desk (Unit 1 Automated Rules)</h3>
             <div class="quick-presets">
-              <span class="muted">Quick Try:</span>
+              <span class="muted small">Quick Try:</span>
               <button class="chip-btn" id="preset-ok" type="button">Valid Issue</button>
               <button class="chip-btn" id="preset-overdue" type="button">Overdue Block</button>
               <button class="chip-btn" id="preset-reserve" type="button">Out-of-Stock Reserve</button>
@@ -89,12 +91,13 @@
               <button id="btn-reserve-book" class="btn btn-outline" type="button">Reserve Book</button>
             </div>
             <div id="circ-feedback" class="alert muted">Select a student and book above to issue or reserve.</div>
+            <div id="circ-logic-proof"></div>
           </div>
 
           <div class="card">
             <h3>Active Loans &amp; Waitlist</h3>
             <div class="table-box" id="borrowings-table"></div>
-            <h3 style="margin-top:1rem;">Reservation Queue</h3>
+            <h3 style="margin-top:1.1rem;">Reservation Queue</h3>
             <div class="table-box" id="reservations-table"></div>
           </div>
         </div>
@@ -103,10 +106,59 @@
           <div class="card">
             <h3>Students</h3>
             <div class="table-box" id="students-table"></div>
+            <details>
+              <summary>+ Register New Student</summary>
+              <form id="add-student-form" class="simple-grid" style="margin-top:0.75rem;">
+                <label>USN <input type="text" id="new-stu-usn" placeholder="4GM24CS099" required /></label>
+                <label>Card ID <input type="text" id="new-stu-card" placeholder="LIB-199" required /></label>
+                <label>Name <input type="text" id="new-stu-name" placeholder="Ananya Rao" required /></label>
+                <label>Department <input type="text" id="new-stu-dept" value="CSE" required /></label>
+                <label>Semester <input type="number" id="new-stu-sem" value="3" min="1" max="8" /></label>
+                <label>Borrow Limit <input type="number" id="new-stu-limit" value="4" min="1" max="10" /></label>
+                <div style="display:flex;align-items:flex-end;">
+                  <button type="submit" class="btn btn-primary">Add Student</button>
+                </div>
+              </form>
+            </details>
           </div>
+
           <div class="card">
             <h3>Book Catalog</h3>
+            <input type="text" id="book-search" placeholder="Filter by title, author, ISBN, or category..." style="width:100%;margin-bottom:0.7rem;" />
             <div class="table-box" id="books-table"></div>
+            <details>
+              <summary>+ Add New Book to Catalog</summary>
+              <form id="add-book-form" class="simple-grid" style="margin-top:0.75rem;">
+                <label>ISBN <input type="text" id="new-bk-isbn" placeholder="978-0123456789" required /></label>
+                <label>Title <input type="text" id="new-bk-title" placeholder="Concrete Mathematics" required /></label>
+                <label>Author <input type="text" id="new-bk-author" placeholder="Ronald Graham" required /></label>
+                <label>Category
+                  <select id="new-bk-cat">
+                    <option value="CAT-GEN">CAT-GEN</option>
+                    <option value="CAT-DM" selected>CAT-DM</option>
+                    <option value="CAT-ALG">CAT-ALG</option>
+                    <option value="CAT-AI">CAT-AI</option>
+                    <option value="CAT-OPT">CAT-OPT</option>
+                    <option value="CAT-NET">CAT-NET</option>
+                    <option value="CAT-ARC">CAT-ARC</option>
+                  </select>
+                </label>
+                <label>Copies <input type="number" id="new-bk-copies" value="3" min="1" max="50" /></label>
+                <label>Demand (1-100) <input type="number" id="new-bk-demand" value="84" min="1" max="100" /></label>
+                <label>Priority
+                  <select id="new-bk-prio">
+                    <option value="Core">Core</option>
+                    <option value="High-Demand">High-Demand</option>
+                    <option value="Reference">Reference</option>
+                    <option value="Standard">Standard</option>
+                    <option value="Archive">Archive</option>
+                  </select>
+                </label>
+                <div style="display:flex;align-items:flex-end;">
+                  <button type="submit" class="btn btn-primary">Add Book</button>
+                </div>
+              </form>
+            </details>
           </div>
         </div>
       </section>
@@ -114,8 +166,8 @@
       <!-- UNIT 1: LOGIC -->
       <section id="tab-unit1" class="panel">
         <div class="page-intro">
-          <h2>Unit 1: Eligibility Logic &amp; Truth Table</h2>
-          <p>Toggle the conditions below to evaluate book issue, reservation, and return decisions.</p>
+          <h2>Unit 1: Eligibility Logic, Equivalence &amp; Rules of Inference</h2>
+          <p>Evaluate propositional rules (P, Q, R, S), algebraic De Morgan simplification, inference proofs, and the 16-row truth table.</p>
         </div>
         <div class="card">
           <div class="toggles-row">
@@ -137,25 +189,31 @@
       <!-- UNIT 2: COUNTING -->
       <section id="tab-unit2" class="panel">
         <div class="page-intro">
-          <h2>Unit 2: Counting, Combinatorics &amp; Induction</h2>
-          <p>Compute book arrangements, selections, copy distribution, and induction verification.</p>
+          <h2>Unit 2: Counting, Combinatorics, Induction &amp; Well Ordering</h2>
+          <p>Analyze sum/product rules, permutations, combinations, Stars &amp; Bars, Binomial Theorem, induction proofs, and WOP.</p>
         </div>
         <div class="card">
           <div class="simple-grid">
             <label>Total Books (n) <input type="number" id="u2-n" value="8" min="1" max="30" /></label>
             <label>Pick Count (r) <input type="number" id="u2-r" value="3" min="0" max="30" /></label>
-            <label>Library Branches <input type="number" id="u2-bins" value="4" min="1" max="20" /></label>
+            <label>Dept Counts (Sum/Prod) <input type="text" id="u2-depts" value="3, 2, 3" /></label>
+            <label>Library Branches (Bins) <input type="number" id="u2-bins" value="4" min="1" max="20" /></label>
             <label>Copies to Allocate <input type="number" id="u2-copies" value="6" min="0" max="25" /></label>
+            <label>Binomial Degree (n) <input type="number" id="u2-bin-n" value="5" min="1" max="12" /></label>
+            <label>Return Prob (a) <input type="number" id="u2-bin-a" value="0.7" step="0.05" min="0" max="1" /></label>
+            <label>Overdue Prob (b) <input type="number" id="u2-bin-b" value="0.3" step="0.05" min="0" max="1" /></label>
             <label>Induction Limit (N) <input type="number" id="u2-ind-n" value="6" min="1" max="15" /></label>
             <label>Induction Formula
               <select id="u2-ind-formula">
                 <option value="subset_sum">Subsets: ∑ C(n,k) = 2ⁿ</option>
                 <option value="triangular">Sum: ∑ i = n(n+1)/2</option>
+                <option value="sum_of_squares">Squares: ∑ i² = n(n+1)(2n+1)/6</option>
               </select>
             </label>
+            <label>WOP Overdue Set S <input type="text" id="u2-wop" value="12, 5, 8, 5, 19" /></label>
           </div>
           <div class="btn-row">
-            <button id="btn-run-u2" class="btn btn-primary" type="button">Compute</button>
+            <button id="btn-run-u2" class="btn btn-primary" type="button">Compute Combinatorics</button>
           </div>
           <div id="u2-output"></div>
         </div>
@@ -164,8 +222,8 @@
       <!-- UNIT 3: RELATIONS & HASSE -->
       <section id="tab-unit3" class="panel">
         <div class="page-intro">
-          <h2>Unit 3: Relations, Pigeon-hole &amp; Hasse Diagram</h2>
-          <p>Explore student groupings, category hierarchy, zero-one matrices, and resource collisions.</p>
+          <h2>Unit 3: Relations, Functions, Pigeon-hole &amp; Hasse Diagrams</h2>
+          <p>Explore Cartesian products, injective/surjective/bijective maps, composition/inverse, 0-1 matrices &amp; digraphs, equivalence partitions, and poset Hasse diagrams.</p>
         </div>
         <div class="card">
           <div class="simple-grid">
@@ -174,14 +232,15 @@
                 <option value="same_department">Same Department (Equivalence)</option>
                 <option value="same_semester">Same Semester (Equivalence)</option>
                 <option value="senior_or_equal">Semester Order ≤ (Partial Order)</option>
+                <option value="borrow_limit_leq">Borrow Limit Order ≤ (Partial Order)</option>
               </select>
             </label>
-            <label>Students (N) <input type="number" id="u3-pigeons" value="6" min="1" max="500" /></label>
-            <label>Book Slots (M) <input type="number" id="u3-holes" value="3" min="1" max="100" /></label>
+            <label>Students / Pigeons (N) <input type="number" id="u3-pigeons" value="6" min="0" max="500" /></label>
+            <label>Resource Slots / Holes (M) <input type="number" id="u3-holes" value="3" min="1" max="100" /></label>
             <label>Student Mapping <select id="u3-student"></select></label>
           </div>
           <div class="btn-row">
-            <button id="btn-run-u3" class="btn btn-primary" type="button">Analyze</button>
+            <button id="btn-run-u3" class="btn btn-primary" type="button">Analyze Relations</button>
           </div>
           <div id="u3-output"></div>
         </div>
@@ -190,26 +249,29 @@
       <!-- UNIT 4: RECURRENCE -->
       <section id="tab-unit4" class="panel">
         <div class="page-intro">
-          <h2>Unit 4: Inventory &amp; Demand Forecasts</h2>
-          <p>Model future book inventory and demand using 1st-order and 2nd-order recurrence relations.</p>
+          <h2>Unit 4: Recurrence Relations &amp; Demand Forecasts</h2>
+          <p>Solve 1st-order inventory/reservation recurrences, 2nd-order characteristic equations (distinct, repeated, complex roots), and catalog binary search T(n).</p>
         </div>
         <div class="card">
           <div class="quick-presets">
-            <span class="muted">Presets:</span>
-            <button class="chip-btn" id="btn-u4-distinct" type="button">Distinct Roots</button>
+            <span class="muted small">2nd-Order Presets:</span>
+            <button class="chip-btn" id="btn-u4-distinct" type="button">Distinct Real Roots</button>
             <button class="chip-btn" id="btn-u4-repeated" type="button">Repeated Root</button>
+            <button class="chip-btn" id="btn-u4-complex" type="button">Complex Conjugate Roots</button>
           </div>
           <div class="simple-grid">
-            <label>Initial Stock (a₀) <input type="number" id="u4-a0" value="120" /></label>
-            <label>Return Rate (c) <input type="number" id="u4-c" value="0.85" step="0.05" /></label>
-            <label>New Books/Day (d) <input type="number" id="u4-d" value="18" /></label>
-            <label>Days (T) <input type="number" id="u4-periods" value="10" min="2" max="24" /></label>
+            <label>1st-Order Stock (a₀) <input type="number" id="u4-a0" value="120" /></label>
+            <label>Retention Rate (c) <input type="number" id="u4-c" value="0.85" step="0.05" /></label>
+            <label>New Copies/Day (d) <input type="number" id="u4-d" value="18" /></label>
+            <label>Periods (T) <input type="number" id="u4-periods" value="10" min="2" max="24" /></label>
             <label>2nd-Order c₁ <input type="number" id="u4-c1" value="1.0" step="0.1" /></label>
             <label>2nd-Order c₂ <input type="number" id="u4-c2" value="0.5" step="0.1" /></label>
-            <label>Catalog Size <input type="number" id="u4-cat" value="1024" min="2" max="1048576" /></label>
+            <label>2nd-Order a₀ <input type="number" id="u4-s-a0" value="10" /></label>
+            <label>2nd-Order a₁ <input type="number" id="u4-s-a1" value="16" /></label>
+            <label>Catalog Size (n) <input type="number" id="u4-cat" value="1024" min="2" max="1048576" /></label>
           </div>
           <div class="btn-row">
-            <button id="btn-run-u4" class="btn btn-primary" type="button">Forecast</button>
+            <button id="btn-run-u4" class="btn btn-primary" type="button">Solve &amp; Forecast</button>
           </div>
           <div id="u4-output"></div>
         </div>
@@ -218,8 +280,8 @@
       <!-- UNIT 5: GRAPHS & HUFFMAN -->
       <section id="tab-unit5" class="panel">
         <div class="page-intro">
-          <h2>Unit 5: Library Network Map &amp; Prefix Codes</h2>
-          <p>Find shortest wing routes, critical hubs/bridges, and compress book identifiers with Huffman coding.</p>
+          <h2>Unit 5: Graph Theory, Biconnectivity &amp; Huffman Prefix Codes</h2>
+          <p>Analyze library network paths, degree sequences, Tarjan's blocks/cut-points/bridges, block &amp; cut-point graphs, directed recommendations, self-complementarity, and Huffman prefix codes.</p>
         </div>
         <div class="card">
           <div class="simple-grid">
@@ -247,10 +309,17 @@
                 <option value="H">H — Rare Vault</option>
               </select>
             </label>
-            <label>Book ID to Encode <input type="text" id="u5-msg" value="LIB-DM-9781260091991" /></label>
+            <label>Subgraph Filter
+              <select id="u5-cluster">
+                <option value="ALL">ALL — Full Network</option>
+                <option value="Core">Core Cluster + Hub</option>
+                <option value="Systems">Systems Cluster + Hub</option>
+              </select>
+            </label>
+            <label>Book ID / Message to Encode <input type="text" id="u5-msg" value="LIB-DM-9781260091991" /></label>
           </div>
           <div class="btn-row">
-            <button id="btn-run-u5" class="btn btn-primary" type="button">Analyze</button>
+            <button id="btn-run-u5" class="btn btn-primary" type="button">Analyze Graph &amp; Codes</button>
           </div>
           <div id="u5-output"></div>
         </div>
@@ -259,20 +328,50 @@
       <!-- UNIT 6: AI OPTIMIZATION -->
       <section id="tab-unit6" class="panel">
         <div class="page-intro">
-          <h2>Unit 6: AI Budget &amp; Resource Optimizer</h2>
-          <p>Optimize book budget allocation with Lagrange Multipliers and compare Gradient Descent learning rates.</p>
+          <h2>Unit 6: Mathematics for AI, Convexity &amp; Resource Optimization</h2>
+          <p>Compute partial derivatives, gradients, Hessian definiteness, Lagrange multiplier allocation, multi-learning-rate gradient descent, and AI book recommendation scores.</p>
         </div>
         <div class="card">
+          <div class="quick-presets">
+            <span class="muted small">Hessian Presets:</span>
+            <button class="chip-btn" id="btn-u6-convex" type="button">Strictly Convex (Global Min)</button>
+            <button class="chip-btn" id="btn-u6-saddle" type="button">Indefinite (Saddle Point)</button>
+            <button class="chip-btn" id="btn-u6-concave" type="button">Negative Definite (Global Max)</button>
+          </div>
           <div class="simple-grid">
+            <label>Coeff a <input type="number" id="u6-a" value="2.0" step="0.5" /></label>
+            <label>Coeff b <input type="number" id="u6-b" value="1.5" step="0.5" /></label>
+            <label>Cross Coeff c <input type="number" id="u6-c" value="0.8" step="0.2" /></label>
+            <label>Optimum Target (x₀) <input type="number" id="u6-x0" value="6.0" step="0.5" /></label>
+            <label>Optimum Target (y₀) <input type="number" id="u6-y0" value="4.0" step="0.5" /></label>
+            <label>Start / Eval x <input type="number" id="u6-ex" value="2.0" step="0.5" /></label>
+            <label>Start / Eval y <input type="number" id="u6-ey" value="1.0" step="0.5" /></label>
             <label>Total Budget (₹k) <input type="number" id="u6-budget" value="100" min="10" /></label>
+            <label>Unit Cost pₓ <input type="number" id="u6-px" value="5.0" step="0.5" min="0.5" /></label>
+            <label>Unit Cost pᵧ <input type="number" id="u6-py" value="4.0" step="0.5" min="0.5" /></label>
             <label>STEM Weight (α) <input type="number" id="u6-alpha" value="0.6" step="0.1" min="0.1" /></label>
             <label>Theory Weight (β) <input type="number" id="u6-beta" value="0.4" step="0.1" min="0.1" /></label>
+            <label>GD Iterations <input type="number" id="u6-iters" value="35" min="5" max="80" /></label>
             <label>Learning Rates <input type="text" id="u6-lrs" value="0.04, 0.15, 0.35, 0.52" /></label>
           </div>
           <div class="btn-row">
-            <button id="btn-run-u6" class="btn btn-primary" type="button">Optimize</button>
+            <button id="btn-run-u6" class="btn btn-primary" type="button">Run AI Optimizer</button>
           </div>
           <div id="u6-output"></div>
+        </div>
+      </section>
+
+      <!-- BACKEND & LIVE TRACE INSPECTOR -->
+      <section id="tab-backend" class="panel">
+        <div class="page-intro">
+          <h2>Live Backend Architecture &amp; Execution Inspector</h2>
+          <p>Inspect the FastAPI + SQLAlchemy + SQLite architecture, database table row counts, API routes, and live request execution traces.</p>
+        </div>
+        <div class="card">
+          <div class="btn-row" style="margin-top:0;">
+            <button id="btn-refresh-backend" class="btn btn-primary" type="button">Refresh Live Telemetry</button>
+          </div>
+          <div id="backend-output"></div>
         </div>
       </section>
     </main>

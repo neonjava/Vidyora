@@ -1,9 +1,23 @@
-/* Intelligent Library Management System — Frontend with Login Page */
+/* Intelligent Library Management System — Glassmorphism Frontend */
 
 const state = {
   token: localStorage.getItem("lib_token") || null,
   user: null,
   overview: null,
+  bookQuery: "",
+};
+
+const PALETTE = {
+  aubergine: "#3A0F34",
+  aubergineDeep: "#22061E",
+  silver: "#DDE3E8",
+  silverMuted: "rgba(221, 227, 232, 0.72)",
+  marigold: "#EAAA00",
+  marigoldBright: "#FFD147",
+  emerald: "#34D399",
+  coral: "#FB7185",
+  sky: "#38BDF8",
+  gridLine: "rgba(221, 227, 232, 0.22)",
 };
 
 function esc(v) {
@@ -18,6 +32,14 @@ function pill(ok, t = "True", f = "False") {
   return `<span class="pill ${ok ? "pill-ok" : "pill-err"}">${ok ? t : f}</span>`;
 }
 
+function updateLiveTraceBadge(trace) {
+  if (!trace) return;
+  const el = document.getElementById("live-trace-pill");
+  if (!el) return;
+  el.textContent = `${trace.method} ${trace.path} · ${trace.latency_ms}ms`;
+  el.classList.remove("hidden");
+}
+
 async function api(method, url, body = null) {
   const opts = { method, headers: {} };
   if (state.token) {
@@ -30,6 +52,7 @@ async function api(method, url, body = null) {
   const res = await fetch(url, opts);
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
+  if (data._backend_trace) updateLiveTraceBadge(data._backend_trace);
   return data;
 }
 
@@ -103,19 +126,56 @@ async function loadOverview() {
   renderOverview(data);
 }
 
+function renderBooksTable(books) {
+  const q = state.bookQuery.trim().toLowerCase();
+  const filtered = q
+    ? books.filter(
+        (b) =>
+          b.title.toLowerCase().includes(q) ||
+          b.author.toLowerCase().includes(q) ||
+          b.isbn.toLowerCase().includes(q) ||
+          b.category_code.toLowerCase().includes(q)
+      )
+    : books;
+
+  document.getElementById("books-table").innerHTML = `
+    <table>
+      <thead><tr><th>Title &amp; Author</th><th>Category</th><th>Priority</th><th>Available</th></tr></thead>
+      <tbody>
+        ${filtered
+          .map(
+            (b) => `
+          <tr>
+            <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
+            <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
+            <td><span class="pill pill-warn">${esc(b.priority_level)}</span></td>
+            <td>${
+              b.available_copies > 0
+                ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>`
+                : `<span class="pill pill-err">0/${b.total_copies}</span>`
+            }</td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table>
+  `;
+}
+
 function renderOverview(data) {
   const k = data.kpis;
   document.getElementById("overview-kpis").innerHTML = `
     <div class="stat-card"><div class="stat-label">Students</div><div class="stat-value">${k.total_students}</div></div>
     <div class="stat-card"><div class="stat-label">Book Titles</div><div class="stat-value">${k.total_titles}</div></div>
-    <div class="stat-card"><div class="stat-label">Available Copies</div><div class="stat-value">${k.available_copies} / ${k.total_copies}</div></div>
+    <div class="stat-card"><div class="stat-label">Available Copies</div><div class="stat-value stat-accent">${k.available_copies} / ${k.total_copies}</div></div>
     <div class="stat-card"><div class="stat-label">Active Loans</div><div class="stat-value">${k.active_borrowings}</div></div>
-    <div class="stat-card"><div class="stat-label">Overdue</div><div class="stat-value" style="color:${k.overdue_borrowings ? "#b91c1c" : "#15803d"}">${k.overdue_borrowings}</div></div>
+    <div class="stat-card"><div class="stat-label">Overdue</div><div class="stat-value" style="color:${k.overdue_borrowings ? PALETTE.coral : PALETTE.emerald}">${k.overdue_borrowings}</div></div>
     <div class="stat-card"><div class="stat-label">Waitlist</div><div class="stat-value">${k.waiting_reservations}</div></div>
   `;
 
   const stuHtml = data.students
-    .map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.usn)}) — ${s.has_overdue ? "OVERDUE" : "Eligible"}</option>`)
+    .map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.usn)}) — ${s.has_overdue ? "OVERDUE" : s.is_eligible ? "Eligible" : "Blocked"}</option>`)
     .join("");
   document.getElementById("circ-student").innerHTML = stuHtml;
   document.getElementById("u3-student").innerHTML = stuHtml;
@@ -128,14 +188,18 @@ function renderOverview(data) {
     <table>
       <thead><tr><th>Student</th><th>Book</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
-        ${data.borrowings.map((br) => `
+        ${data.borrowings
+          .map(
+            (br) => `
           <tr>
             <td>${esc(br.student_name)}</td>
             <td>${esc(br.book_title)}</td>
             <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
             <td>${br.status !== "RETURNED" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}</td>
           </tr>
-        `).join("")}
+        `
+          )
+          .join("")}
       </tbody>
     </table>
   `;
@@ -144,48 +208,64 @@ function renderOverview(data) {
     <table>
       <thead><tr><th>Rank</th><th>Student</th><th>Book</th><th>Status</th></tr></thead>
       <tbody>
-        ${data.reservations.map((rs) => `
+        ${data.reservations
+          .map(
+            (rs) => `
           <tr>
-            <td>#${rs.priority_rank}</td>
+            <td><strong>#${rs.priority_rank}</strong></td>
             <td>${esc(rs.student_name)}</td>
             <td>${esc(rs.book_title)}</td>
             <td><span class="pill ${rs.status === "WAITING" ? "pill-warn" : "pill-ok"}">${esc(rs.status)}</span></td>
           </tr>
-        `).join("")}
+        `
+          )
+          .join("")}
       </tbody>
     </table>
   `;
 
   document.getElementById("students-table").innerHTML = `
     <table>
-      <thead><tr><th>USN</th><th>Name</th><th>Dept</th><th>Status</th><th>Loans</th></tr></thead>
+      <thead><tr><th>USN</th><th>Name</th><th>Dept</th><th>Status</th><th>Loans</th><th>Control</th></tr></thead>
       <tbody>
-        ${data.students.map((s) => `
+        ${data.students
+          .map(
+            (s) => `
           <tr>
             <td><code>${esc(s.usn)}</code></td>
             <td>${esc(s.name)}</td>
-            <td>${esc(s.department)}</td>
-            <td>${s.has_overdue ? `<span class="pill pill-err">${s.overdue_days}d overdue</span>` : s.is_eligible ? `<span class="pill pill-ok">Eligible</span>` : `<span class="pill pill-err">Blocked</span>`}</td>
+            <td>${esc(s.department)} (S${s.semester})</td>
+            <td>${
+              s.has_overdue
+                ? `<span class="pill pill-err">${s.overdue_days}d overdue</span>`
+                : s.is_eligible
+                ? `<span class="pill pill-ok">Eligible</span>`
+                : `<span class="pill pill-err">Blocked</span>`
+            }</td>
             <td>${s.active_borrowed}/${s.borrow_limit}</td>
+            <td><button class="btn btn-sm btn-light" onclick="toggleStudentEligibility(${s.id})">${s.is_eligible ? "Block" : "Unblock"}</button></td>
           </tr>
-        `).join("")}
+        `
+          )
+          .join("")}
       </tbody>
     </table>
   `;
 
-  document.getElementById("books-table").innerHTML = `
-    <table>
-      <thead><tr><th>Title</th><th>Category</th><th>Available</th></tr></thead>
-      <tbody>
-        ${data.books.map((b) => `
-          <tr>
-            <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)}</div></td>
-            <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
-            <td>${b.available_copies > 0 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>` : `<span class="pill pill-err">0/${b.total_copies}</span>`}</td>
-          </tr>
-        `).join("")}
-      </tbody>
-    </table>
+  renderBooksTable(data.books);
+}
+
+function renderCirculationLogicProof(logicEval) {
+  if (!logicEval) return;
+  const inp = logicEval.inputs;
+  const steps = logicEval.inference_steps
+    .map((s) => `<li><strong>${esc(s.rule)}:</strong> ${esc(s.value)}</li>`)
+    .join("");
+  document.getElementById("circ-logic-proof").innerHTML = `
+    <div class="subcard">
+      <h4>Unit 1 Inference Proof (P=${inp.P}, Q=${inp.Q}, R=${inp.R}, S=${inp.S})</h4>
+      <ul class="small" style="padding-left:1.1rem;margin:0.35rem 0;">${steps}</ul>
+    </div>
   `;
 }
 
@@ -197,6 +277,7 @@ async function runCirculation(endpoint) {
   const fb = document.getElementById("circ-feedback");
   fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
   fb.textContent = res.message;
+  renderCirculationLogicProof(res.logic_evaluation);
 
   state.overview = res.overview;
   renderOverview(res.overview);
@@ -206,6 +287,16 @@ window.returnBook = async function (borrowing_id) {
   const res = await api("POST", "/api/library/return", { borrowing_id });
   const fb = document.getElementById("circ-feedback");
   fb.className = "alert alert-ok";
+  fb.textContent = res.message;
+  renderCirculationLogicProof(res.logic_evaluation);
+  state.overview = res.overview;
+  renderOverview(res.overview);
+};
+
+window.toggleStudentEligibility = async function (student_id) {
+  const res = await api("POST", `/api/library/students/${student_id}/toggle-eligibility`, {});
+  const fb = document.getElementById("circ-feedback");
+  fb.className = "alert alert-warn";
   fb.textContent = res.message;
   state.overview = res.overview;
   renderOverview(res.overview);
@@ -224,37 +315,66 @@ async function runUnit1() {
   };
   const d = await api("POST", "/api/units/1-logic", payload);
 
-  const infList = d.inference_steps
-    .map((s) => `<li><strong>${esc(s.rule)}:</strong> ${esc(s.value)}</li>`)
+  const simpRows = d.simplification_chain
+    .map(
+      (s) =>
+        `<tr><td>${s.step}</td><td><code>${esc(s.expression)}</code></td><td class="small">${esc(s.law)}</td><td>${pill(s.result, "T", "F")}</td></tr>`
+    )
     .join("");
 
-  const ttRows = d.truth_table.map((row) => `
+  const infList = d.inference_steps
+    .map((s) => `<li><strong>${esc(s.step)} [${esc(s.rule)}]:</strong> <code>${esc(s.formula)}</code> ⇒ ${esc(s.value)}</li>`)
+    .join("");
+
+  const roiRows = (d.rules_of_inference_summary || [])
+    .map(
+      (r) => `<tr><td><strong>${esc(r.rule)}</strong></td><td><code>${esc(r.schema)}</code></td><td>${pill(r.applies, "Active", "Idle")}</td><td class="small">${esc(r.outcome)}</td></tr>`
+    )
+    .join("");
+
+  const ttRows = d.truth_table
+    .map(
+      (row) => `
     <tr class="${row.is_current ? "active-row" : ""}">
       <td>${pill(row.P, "T", "F")}</td>
       <td>${pill(row.Q, "T", "F")}</td>
       <td>${pill(row.R, "T", "F")}</td>
       <td>${pill(row.S, "T", "F")}</td>
+      <td>${pill(row.raw_expr, "T", "F")}</td>
       <td>${pill(row.simplified_expr, "T", "F")}</td>
+      <td>${pill(row.equivalent, "≡", "≠")}</td>
+      <td>${pill(row.reserve_expr, "T", "F")}</td>
       <td><span class="pill ${row.decision === "ISSUE" ? "pill-ok" : row.decision === "RESERVE" ? "pill-warn" : "pill-err"}">${row.decision}</span></td>
     </tr>
-  `).join("");
+  `
+    )
+    .join("");
 
   document.getElementById("u1-output").innerHTML = `
     <div class="alert ${d.decisions.can_issue || d.decisions.can_reserve ? "alert-ok" : "alert-err"}">
-      <strong>Decision:</strong> ${esc(d.decisions.final_decision)}
+      <strong>Decision:</strong> ${esc(d.decisions.final_decision)} &nbsp;·&nbsp;
+      Tautology (Raw ≡ Simplified): ${pill(d.equivalence_tautology_verified, "VERIFIED (16/16)", "FAILED")}
     </div>
     <div class="two-col">
       <div class="subcard">
-        <h4>Simplified Rule (De Morgan's Law)</h4>
-        <div class="formula">¬(¬P ∨ R) ∧ ¬(¬Q ∨ S) ≡ <strong>P ∧ Q ∧ ¬R ∧ ¬S</strong></div>
-        <h4>Inference Steps</h4>
-        <ul class="small" style="padding-left:1.1rem; margin:0.3rem 0;">${infList}</ul>
+        <h4>Algebraic Simplification Chain (Laws of Logic)</h4>
+        <div class="table-box">
+          <table><thead><tr><th>#</th><th>Expression</th><th>Law Applied</th><th>Val</th></tr></thead><tbody>${simpRows}</tbody></table>
+        </div>
+        <h4 style="margin-top:0.9rem;">Inference Derivation Trace</h4>
+        <ul class="small" style="padding-left:1.1rem; margin:0.35rem 0;">${infList}</ul>
       </div>
       <div class="subcard">
-        <h4>Truth Table (16 Cases)</h4>
-        <div class="table-box" style="max-height:250px;">
-          <table><thead><tr><th>P</th><th>Q</th><th>R</th><th>S</th><th>Issue?</th><th>Decision</th></tr></thead><tbody>${ttRows}</tbody></table>
+        <h4>Complete 16-Row Truth Table (2⁴ States)</h4>
+        <div class="table-box" style="max-height:330px;">
+          <table><thead><tr><th>P</th><th>Q</th><th>R</th><th>S</th><th>Raw</th><th>Simp</th><th>≡</th><th>Res</th><th>Decision</th></tr></thead><tbody>${ttRows}</tbody></table>
         </div>
+      </div>
+    </div>
+    <div class="subcard">
+      <h4>Rules of Inference Evaluation Matrix</h4>
+      <div class="table-box">
+        <table><thead><tr><th>Rule</th><th>Logical Schema</th><th>Status</th><th>Outcome</th></tr></thead><tbody>${roiRows}</tbody></table>
       </div>
     </div>
   `;
@@ -264,55 +384,171 @@ async function runUnit1() {
 // UNIT 2: COMBINATORICS
 // =========================================================================
 async function runUnit2() {
+  const deptCounts = document
+    .getElementById("u2-depts")
+    .value.split(",")
+    .map((x) => parseInt(x.trim(), 10))
+    .filter((x) => !Number.isNaN(x) && x > 0);
+  const wopSample = document
+    .getElementById("u2-wop")
+    .value.split(",")
+    .map((x) => parseInt(x.trim(), 10))
+    .filter((x) => !Number.isNaN(x) && x > 0);
+
   const payload = {
     n_books: Number(document.getElementById("u2-n").value),
     r_select: Number(document.getElementById("u2-r").value),
+    dept_counts: deptCounts.length ? deptCounts : [3, 2, 3],
     n_bins: Number(document.getElementById("u2-bins").value),
     r_copies: Number(document.getElementById("u2-copies").value),
-    dept_counts: [3, 2, 3],
-    binomial_n: 5,
-    binomial_a: 0.7,
-    binomial_b: 0.3,
+    binomial_n: Number(document.getElementById("u2-bin-n").value),
+    binomial_a: Number(document.getElementById("u2-bin-a").value),
+    binomial_b: Number(document.getElementById("u2-bin-b").value),
     induction_n: Number(document.getElementById("u2-ind-n").value),
     induction_formula: document.getElementById("u2-ind-formula").value,
-    overdue_days_sample: [12, 5, 8, 5, 19],
+    overdue_days_sample: wopSample.length ? wopSample : [12, 5, 8, 5, 19],
   };
   const d = await api("POST", "/api/units/2-combinatorics", payload);
+  const fc = d.fundamental_counting;
+  const arr = d.arrangements_and_selections;
+  const rep = d.combinations_with_repetition;
+  const bin = d.binomial_theorem;
+  const ind = d.mathematical_induction;
+  const wop = d.well_ordering_principle;
 
   document.getElementById("u2-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
-        <h4>Permutations &amp; Combinations</h4>
-        <div class="formula">Arrangements P(${payload.n_books},${payload.r_select}) = <strong>${d.arrangements_and_selections.permutations.result.toLocaleString()}</strong></div>
-        <div class="formula">Selections C(${payload.n_books},${payload.r_select}) = <strong>${d.arrangements_and_selections.combinations.result.toLocaleString()}</strong></div>
-        <p class="muted small">Sum Rule: ${d.fundamental_counting.sum_rule.result} · Product Rule: ${d.fundamental_counting.product_rule.result}</p>
+        <h4>Counting Principles &amp; Selections</h4>
+        <div class="formula">Sum Rule (${esc(fc.sum_rule.formula)}): <strong>${fc.sum_rule.result}</strong></div>
+        <div class="formula">Product Rule (${esc(fc.product_rule.formula)}): <strong>${fc.product_rule.result}</strong></div>
+        <div class="formula">${esc(arr.permutations.formula)} = <strong>${arr.permutations.result.toLocaleString()}</strong></div>
+        <div class="formula">${esc(arr.combinations.formula)} = <strong>${arr.combinations.result.toLocaleString()}</strong></div>
       </div>
       <div class="subcard">
-        <h4>Copy Allocation &amp; Binomial</h4>
-        <div class="formula">Stars &amp; Bars (${payload.r_copies} copies, ${payload.n_bins} branches):<br/><strong>${d.combinations_with_repetition.result.toLocaleString()} ways</strong></div>
-        <div class="formula">Binomial (0.7 + 0.3)⁵ = <strong>${d.binomial_theorem.direct_power}</strong></div>
+        <h4>Stars &amp; Bars + Binomial Theorem</h4>
+        <div class="formula">${esc(rep.formula)} = <strong>${rep.result.toLocaleString()} ways</strong></div>
+        <div class="formula">Positive (≥1/branch): <strong>${rep.positive_allocation_result.toLocaleString()} ways</strong></div>
+        <div class="formula">(${bin.a} + ${bin.b})^${bin.n} = <strong>${bin.direct_power}</strong> (∑Terms = ${bin.expansion_sum})</div>
+        <p class="small muted" style="margin:0.4rem 0 0;">${esc(rep.interpretation)}</p>
       </div>
       <div class="subcard">
-        <h4>Induction &amp; Well Ordering</h4>
-        <div class="formula">${esc(d.mathematical_induction.statement)}<br/>Verified (n=1..${payload.induction_n}): ${pill(d.mathematical_induction.all_verified, "PASS", "FAIL")}</div>
-        <div class="formula">WOP Minimum Overdue: <strong>${d.well_ordering_principle.least_element} days</strong></div>
+        <h4>Induction &amp; Well Ordering Principle</h4>
+        <div class="formula">${esc(ind.statement)}<br/>Base Case: ${ind.base_case.lhs} = ${ind.base_case.rhs} ${pill(ind.base_case.verified, "OK", "FAIL")} · All (1..${payload.induction_n}): ${pill(ind.all_verified, "PASS", "FAIL")}</div>
+        <div class="formula">WOP Set S = [${wop.input_set_S.join(", ")}]<br/>Least Element: <strong>${wop.least_element} days</strong></div>
+        <p class="small muted" style="margin:0.4rem 0 0;">${esc(wop.proof_argument)}</p>
       </div>
     </div>
-    <details>
-      <summary>View Step-by-Step Induction Table &amp; Binomial Terms</summary>
-      <div class="two-col" style="margin-top:0.6rem;">
-        <div class="table-box"><table><thead><tr><th>n</th><th>LHS</th><th>RHS</th><th>Match</th></tr></thead>
-          <tbody>${d.mathematical_induction.verification_table.map((r) => `<tr><td>${r.n}</td><td>${r.lhs}</td><td>${r.rhs}</td><td>${pill(r.verified, "Yes", "No")}</td></tr>`).join("")}</tbody></table></div>
-        <div class="table-box"><table><thead><tr><th>k</th><th>Coeff</th><th>Term</th><th>Value</th></tr></thead>
-          <tbody>${d.binomial_theorem.terms.map((t) => `<tr><td>${t.k}</td><td>${t.coefficient}</td><td><code>${esc(t.symbolic)}</code></td><td>${t.value}</td></tr>`).join("")}</tbody></table></div>
+    <div class="subcard">
+      <h4>Inductive Step Proof</h4>
+      <div class="formula">${esc(ind.inductive_step_proof)}</div>
+    </div>
+    <div class="two-col" style="margin-top:0.2rem;">
+      <div class="subcard">
+        <h4>Induction Verification Table</h4>
+        <div class="table-box"><table><thead><tr><th>n</th><th>LHS</th><th>RHS</th><th>Verified</th></tr></thead>
+          <tbody>${ind.verification_table.map((r) => `<tr><td>${r.n}</td><td>${r.lhs}</td><td>${r.rhs}</td><td>${pill(r.verified, "Yes", "No")}</td></tr>`).join("")}</tbody></table></div>
       </div>
-    </details>
+      <div class="subcard">
+        <h4>Binomial Expansion Terms</h4>
+        <div class="table-box"><table><thead><tr><th>k</th><th>Coeff</th><th>Symbolic Term</th><th>Value</th></tr></thead>
+          <tbody>${bin.terms.map((t) => `<tr><td>${t.k}</td><td>${t.coefficient}</td><td><code>${esc(t.symbolic)}</code></td><td>${t.value}</td></tr>`).join("")}</tbody></table></div>
+      </div>
+    </div>
   `;
 }
 
 // =========================================================================
 // UNIT 3: RELATIONS & HASSE
 // =========================================================================
+function renderZeroOneMatrix(labels, mat) {
+  const cols = labels.length + 1;
+  let h = `<div class="matrix-grid" style="grid-template-columns:repeat(${cols}, auto);">`;
+  h += `<div class="matrix-cell hdr"></div>` + labels.map((l) => `<div class="matrix-cell hdr">${esc(l.slice(-3))}</div>`).join("");
+  mat.forEach((row, i) => {
+    h += `<div class="matrix-cell hdr">${esc(labels[i].slice(-3))}</div>`;
+    row.forEach((v) => {
+      h += `<div class="matrix-cell ${v ? "one" : ""}">${v}</div>`;
+    });
+  });
+  return h + `</div>`;
+}
+
+function drawRelationDigraph(containerId, labels, edges) {
+  const n = labels.length;
+  const w = 360, h = 250, cx = w / 2, cy = h / 2, rad = 86;
+  const pos = {};
+  labels.forEach((lbl, idx) => {
+    const ang = (2 * Math.PI * idx) / Math.max(1, n) - Math.PI / 2;
+    pos[lbl] = { x: cx + rad * Math.cos(ang), y: cy + rad * Math.sin(ang) };
+  });
+
+  const edgeSvg = edges
+    .map((e) => {
+      const a = pos[e.from], b = pos[e.to];
+      if (!a || !b) return "";
+      if (e.from === e.to) {
+        return `<circle cx="${a.x}" cy="${a.y - 18}" r="9" fill="none" stroke="${PALETTE.silverMuted}" stroke-width="1.3" />`;
+      }
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const dist = Math.hypot(dx, dy) || 1;
+      const x1 = a.x + (dx / dist) * 16, y1 = a.y + (dy / dist) * 16;
+      const x2 = b.x - (dx / dist) * 18, y2 = b.y - (dy / dist) * 18;
+      return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${PALETTE.marigold}" stroke-width="1.6" marker-end="url(#arrow-gold)" opacity="0.85" />`;
+    })
+    .join("");
+
+  const nodeSvg = labels
+    .map((lbl) => {
+      const p = pos[lbl];
+      return `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="15" fill="${PALETTE.aubergine}" stroke="${PALETTE.silver}" stroke-width="2" />
+              <text x="${p.x.toFixed(1)}" y="${(p.y + 4).toFixed(1)}" text-anchor="middle" fill="${PALETTE.marigoldBright}" font-size="10" font-weight="700">${esc(lbl.slice(-3))}</text>`;
+    })
+    .join("");
+
+  document.getElementById(containerId).innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+      <defs>
+        <marker id="arrow-gold" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+          <polygon points="0 0, 7 3.5, 0 7" fill="${PALETTE.marigold}" />
+        </marker>
+      </defs>
+      ${edgeSvg}${nodeSvg}
+    </svg>
+  `;
+}
+
+function drawHasse(containerId, hasse) {
+  const nodes = hasse.nodes;
+  const tiers = {};
+  nodes.forEach((n) => {
+    (tiers[n.tier] = tiers[n.tier] || []).push(n);
+  });
+  const maxT = Math.max(...nodes.map((n) => n.tier));
+  const w = 520, h = 290, pos = {};
+  Object.keys(tiers).forEach((tStr) => {
+    const t = Number(tStr), grp = tiers[t];
+    const y = h - 36 - ((t - 1) / Math.max(1, maxT - 1)) * (h - 72);
+    grp.forEach((n, i) => {
+      pos[n.code] = { x: ((i + 1) / (grp.length + 1)) * w, y, ...n };
+    });
+  });
+  const edges = hasse.covering_edges
+    .map((e) => {
+      const a = pos[e.from], b = pos[e.to];
+      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${PALETTE.marigold}" stroke-width="2.2" />`;
+    })
+    .join("");
+  const boxes = nodes
+    .map((n) => {
+      const p = pos[n.code];
+      return `<rect x="${p.x - 62}" y="${p.y - 16}" width="124" height="32" rx="9" fill="${PALETTE.aubergine}" stroke="${PALETTE.silver}" stroke-width="1.6" />
+              <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="${PALETTE.marigoldBright}" font-size="11" font-weight="700">${esc(n.code)} (T${n.tier})</text>`;
+    })
+    .join("");
+  document.getElementById(containerId).innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${edges}${boxes}</svg>`;
+}
+
 async function runUnit3() {
   const payload = {
     relation_mode: document.getElementById("u3-mode").value,
@@ -321,84 +557,123 @@ async function runUnit3() {
     custom_student_id: Number(document.getElementById("u3-student").value) || 1,
   };
   const d = await api("POST", "/api/units/3-relations", payload);
+  const cp = d.cartesian_products;
+  const fn = d.functions_analysis;
   const rm = d.relation_matrix_analysis;
   const p = rm.properties;
-  const comp = d.functions_analysis.composition_and_inverse;
+  const comp = fn.composition_and_inverse;
 
-  const matHtml = (() => {
-    const cols = rm.labels.length + 1;
-    let h = `<div class="matrix-grid" style="grid-template-columns:repeat(${cols}, auto);">`;
-    h += `<div class="matrix-cell hdr"></div>` + rm.labels.map((l) => `<div class="matrix-cell hdr">${esc(l.slice(-3))}</div>`).join("");
-    rm.matrix.forEach((row, i) => {
-      h += `<div class="matrix-cell hdr">${esc(rm.labels[i].slice(-3))}</div>`;
-      row.forEach((v) => { h += `<div class="matrix-cell ${v ? "one" : ""}">${v}</div>`; });
-    });
-    return h + `</div>`;
-  })();
+  const fnList = [fn.f_student_to_card, fn.g_card_to_dept, fn.h_book_to_category].filter(Boolean);
 
   document.getElementById("u3-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
+        <h4>Cartesian Products &amp; Relations</h4>
+        <div class="formula">|S × B| = ${cp.S_cardinality} × ${cp.B_cardinality} = <strong>${cp.S_cross_B_size}</strong><br/>|B × C| = ${cp.B_cross_C_size} · |B × A| = ${cp.B_cross_A_size}</div>
+        <div class="small muted">Active Borrowing Relation |R| = ${cp.borrowing_relation_R_pairs.length} pairs · Author-Category pairs = ${cp.author_category_pairs.length}</div>
+      </div>
+      <div class="subcard">
         <h4>Pigeon-hole Principle</h4>
-        <div class="formula">⌈${d.pigeonhole_principle.pigeons_N} / ${d.pigeonhole_principle.holes_M}⌉ = <strong>${d.pigeonhole_principle.min_guaranteed_in_one_hole}</strong> students/slot</div>
+        <div class="formula">⌈${d.pigeonhole_principle.pigeons_N} / ${d.pigeonhole_principle.holes_M}⌉ = <strong>${d.pigeonhole_principle.min_guaranteed_in_one_hole}</strong> students/slot · Collision: ${pill(d.pigeonhole_principle.collision_guaranteed, "Guaranteed", "Not Forced")}</div>
+        <div class="small muted">${esc(d.pigeonhole_principle.statement)}</div>
       </div>
       <div class="subcard">
-        <h4>Function Composition &amp; Inverse</h4>
-        ${comp ? `<div class="formula">f(${esc(comp.input_usn)}) = ${esc(comp.f_usn)}<br/>(g∘f)(${esc(comp.input_usn)}) = ${esc(comp.g_of_f_usn)}<br/>f⁻¹(${esc(comp.f_usn)}) = ${esc(comp.f_inverse_card)} ✓</div>` : ""}
-      </div>
-      <div class="subcard">
-        <h4>Properties &amp; Partitions</h4>
-        <div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.4rem;">
-          <span>Refl ${pill(p.reflexive, "✓", "✗")}</span>
-          <span>Sym ${pill(p.symmetric, "✓", "✗")}</span>
-          <span>Anti ${pill(p.antisymmetric, "✓", "✗")}</span>
-          <span>Trans ${pill(p.transitive, "✓", "✗")}</span>
-        </div>
-        <div class="small muted">${rm.partitions.length ? rm.partitions.map((pt) => `<div><strong>${esc(pt.partition_key)}:</strong> ${pt.members.map((m) => esc(m.name)).join(", ")}</div>`).join("") : "Partial order mode."}</div>
+        <h4>Composition &amp; Inverse</h4>
+        ${
+          comp
+            ? `<div class="formula">f(${esc(comp.input_usn)}) = ${esc(comp.f_usn)}<br/>(g∘f)(${esc(comp.input_usn)}) = ${esc(comp.g_of_f_usn)}<br/>f⁻¹(${esc(comp.f_usn)}) = ${esc(comp.f_inverse_card)} ✓</div>`
+            : ""
+        }
       </div>
     </div>
 
     <div class="two-col">
       <div class="subcard">
-        <h4>Category Hasse Diagram</h4>
+        <h4>Function Classification (1-1, Onto, Bijective)</h4>
+        <div class="table-box">
+          <table>
+            <thead><tr><th>Mapping</th><th>1-1 (Inj)</th><th>Onto (Surj)</th><th>Bijective</th><th>f⁻¹</th></tr></thead>
+            <tbody>
+              ${fnList
+                .map(
+                  (f) => `<tr><td><code>${esc(f.definition)}</code></td><td>${pill(f.injective, "Yes", "No")}</td><td>${pill(f.surjective, "Yes", "No")}</td><td>${pill(f.bijective, "Yes", "No")}</td><td>${pill(f.invertible, "Exists", "None")}</td></tr>`
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>Relation Properties &amp; Equivalence Partitions</h4>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.55rem;">
+          <span>Reflexive ${pill(p.reflexive, "✓", "✗")}</span>
+          <span>Symmetric ${pill(p.symmetric, "✓", "✗")}</span>
+          <span>Antisymmetric ${pill(p.antisymmetric, "✓", "✗")}</span>
+          <span>Transitive ${pill(p.transitive, "✓", "✗")}</span>
+          <span>${p.is_equivalence_relation ? `<span class="pill pill-ok">Equivalence Relation</span>` : p.is_partial_order ? `<span class="pill pill-warn">Partial Order (Poset)</span>` : ""}</span>
+        </div>
+        <div class="small">${
+          rm.partitions.length
+            ? rm.partitions.map((pt) => `<div style="margin-bottom:0.25rem;"><strong>[${esc(pt.partition_key)}]:</strong> {${pt.members.map((m) => esc(m.name)).join(", ")}}</div>`).join("")
+            : `<span class="muted">Partial order mode produces a Hasse hierarchy rather than equivalence classes.</span>`
+        }</div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Zero-One Matrix M<sub>R</sub> &amp; Boolean Square M<sub>R</sub>²</h4>
+        <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:flex-start;">
+          <div><div class="small muted" style="margin-bottom:0.25rem;">M<sub>R</sub></div>${renderZeroOneMatrix(rm.labels, rm.matrix)}</div>
+          <div><div class="small muted" style="margin-bottom:0.25rem;">M<sub>R</sub>² (Transitivity)</div>${renderZeroOneMatrix(rm.labels, rm.boolean_squared_matrix)}</div>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>Directed Graph of Student Relation R</h4>
+        <div class="svg-wrap" id="u3-digraph-svg"></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Category Access-Tier Hasse Diagram</h4>
         <div class="svg-wrap" id="u3-hasse-svg"></div>
       </div>
       <div class="subcard">
-        <h4>Zero-One Relation Matrix</h4>
-        ${matHtml}
+        <h4>Book Priority-Level Hasse Diagram</h4>
+        <div class="svg-wrap" id="u3-prio-hasse-svg"></div>
       </div>
     </div>
   `;
 
-  drawHasse(d.hasse_diagram);
-}
-
-function drawHasse(hasse) {
-  const nodes = hasse.nodes;
-  const tiers = {};
-  nodes.forEach((n) => { (tiers[n.tier] = tiers[n.tier] || []).push(n); });
-  const maxT = Math.max(...nodes.map((n) => n.tier));
-  const w = 520, h = 280, pos = {};
-  Object.keys(tiers).forEach((tStr) => {
-    const t = Number(tStr), grp = tiers[t];
-    const y = h - 35 - ((t - 1) / Math.max(1, maxT - 1)) * (h - 70);
-    grp.forEach((n, i) => { pos[n.code] = { x: ((i + 1) / (grp.length + 1)) * w, y, ...n }; });
-  });
-  const edges = hasse.covering_edges.map((e) => {
-    const a = pos[e.from], b = pos[e.to];
-    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="#60a5fa" stroke-width="2" />`;
-  }).join("");
-  const boxes = nodes.map((n) => {
-    const p = pos[n.code];
-    return `<rect x="${p.x - 60}" y="${p.y - 15}" width="120" height="30" rx="7" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5" />
-            <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="#1e3a8a" font-size="11" font-weight="700">${esc(n.code)} (T${n.tier})</text>`;
-  }).join("");
-  document.getElementById("u3-hasse-svg").innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${edges}${boxes}</svg>`;
+  drawRelationDigraph("u3-digraph-svg", rm.labels, rm.edges);
+  drawHasse("u3-hasse-svg", d.hasse_diagram);
+  if (d.priority_hasse_diagram) drawHasse("u3-prio-hasse-svg", d.priority_hasse_diagram);
 }
 
 // =========================================================================
 // UNIT 4: RECURRENCE FORECASTS
 // =========================================================================
+function drawLine(id, pts, color) {
+  const w = 480, h = 190, pad = 36;
+  const maxX = Math.max(...pts.map((p) => p.x), 1);
+  const minY = Math.min(...pts.map((p) => p.y), 0);
+  const maxY = Math.max(...pts.map((p) => p.y), 1);
+  const sx = (x) => pad + (x / maxX) * (w - pad * 1.45);
+  const sy = (y) => h - pad - ((y - minY) / Math.max(1e-9, maxY - minY)) * (h - pad * 1.45);
+  const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.x).toFixed(1)} ${sy(p.y).toFixed(1)}`).join(" ");
+  const dots = pts.map((p) => `<circle cx="${sx(p.x).toFixed(1)}" cy="${sy(p.y).toFixed(1)}" r="3.8" fill="${color}" stroke="${PALETTE.aubergineDeep}" stroke-width="1.2" />`).join("");
+  document.getElementById(id).innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+      <line x1="${pad}" y1="${h - pad}" x2="${w - 15}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <text x="${pad + 6}" y="20" fill="${PALETTE.silver}" font-size="11">Peak: ${maxY.toFixed(2)} · Min: ${minY.toFixed(2)}</text>
+      <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.6" />
+      ${dots}
+    </svg>
+  `;
+}
+
 async function runUnit4() {
   const payload = {
     first_a0: Number(document.getElementById("u4-a0").value),
@@ -406,8 +681,8 @@ async function runUnit4() {
     first_d: Number(document.getElementById("u4-d").value),
     second_c1: Number(document.getElementById("u4-c1").value),
     second_c2: Number(document.getElementById("u4-c2").value),
-    second_a0: 10,
-    second_a1: 16,
+    second_a0: Number(document.getElementById("u4-s-a0").value),
+    second_a1: Number(document.getElementById("u4-s-a1").value),
     periods: Number(document.getElementById("u4-periods").value),
     catalog_size: Number(document.getElementById("u4-cat").value),
   };
@@ -415,168 +690,355 @@ async function runUnit4() {
   const f1 = d.first_order_inventory;
   const f2 = d.second_order_demand;
   const sr = d.catalog_search_recurrence;
+  const r1 = d.first_order_reservations;
 
   document.getElementById("u4-output").innerHTML = `
     <div class="two-col">
       <div class="subcard">
         <h4>1st-Order Inventory Forecast</h4>
-        <div class="formula">${esc(f1.closed_form_solution)}</div>
+        <div class="formula">${esc(f1.recurrence)}<br/>Closed Form: <strong>${esc(f1.closed_form_solution)}</strong><br/>Max Error (Iter vs Closed): ${f1.max_numerical_error}</div>
         <div class="svg-wrap" id="u4-svg-1"></div>
       </div>
       <div class="subcard">
         <h4>2nd-Order Demand (${esc(f2.root_type.replaceAll("_", " "))})</h4>
-        <div class="formula">${esc(f2.closed_form_solution)}</div>
+        <div class="formula">${esc(f2.characteristic_equation)} · Δ = ${f2.discriminant}<br/>Closed Form: <strong>${esc(f2.closed_form_solution)}</strong><br/>Max Error: ${f2.max_numerical_error}</div>
         <div class="svg-wrap" id="u4-svg-2"></div>
       </div>
     </div>
-    <div class="subcard">
-      <h4>Catalog Binary Search Complexity</h4>
-      <div class="formula">${esc(sr.recurrence)} ⇒ For ${sr.catalog_size} books, search needs <strong>${sr.exact_comparisons} steps</strong>.</div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>1st-Order Inventory Table (Iterative vs Closed Form)</h4>
+        <div class="table-box">
+          <table><thead><tr><th>Period n</th><th>Iterative</th><th>Closed Form</th><th>Diff</th></tr></thead>
+            <tbody>${f1.table.map((r) => `<tr><td>${r.period}</td><td>${r.iterative}</td><td>${r.closed_form}</td><td>${r.difference}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>2nd-Order Demand Table (Iterative vs Closed Form)</h4>
+        <div class="table-box">
+          <table><thead><tr><th>Period n</th><th>Iterative</th><th>Closed Form</th><th>Diff</th></tr></thead>
+            <tbody>${f2.table.map((r) => `<tr><td>${r.period}</td><td>${r.iterative}</td><td>${r.closed_form}</td><td>${r.difference}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Catalog Binary Search T(n)</h4>
+        <div class="formula">${esc(sr.recurrence)} ⇒ <strong>${sr.exact_comparisons} comparisons</strong> (${esc(sr.closed_form)})</div>
+        <div class="table-box" style="max-height:200px;">
+          <table><thead><tr><th>Step</th><th>Remaining Catalog</th><th>Comparisons</th></tr></thead>
+            <tbody>${sr.trace.map((t) => `<tr><td>${t.step}</td><td>${t.remaining_catalog}</td><td>${t.comparisons_so_far}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>Reservation Queue &amp; Repeated-Root Benchmarks</h4>
+        ${r1 ? `<div class="formula">Reservation Queue: ${esc(r1.closed_form_solution)}</div>` : ""}
+        <div class="formula">Repeated Root Benchmark: ${esc(d.repeated_root_benchmark.closed_form_solution)}</div>
+        ${d.counting_recurrence_fibonacci ? `<div class="formula">Fibonacci Tiling: ${esc(d.counting_recurrence_fibonacci.closed_form_solution)}</div>` : ""}
+      </div>
     </div>
   `;
 
-  drawLine("u4-svg-1", f1.table.map((r) => ({ x: r.period, y: r.iterative })), "#2563eb");
-  drawLine("u4-svg-2", f2.table.map((r) => ({ x: r.period, y: r.iterative })), "#0d9488");
-}
-
-function drawLine(id, pts, color) {
-  const w = 480, h = 185, pad = 34;
-  const maxX = Math.max(...pts.map((p) => p.x), 1);
-  const minY = Math.min(...pts.map((p) => p.y), 0);
-  const maxY = Math.max(...pts.map((p) => p.y), 1);
-  const sx = (x) => pad + (x / maxX) * (w - pad * 1.4);
-  const sy = (y) => h - pad - ((y - minY) / Math.max(1e-9, maxY - minY)) * (h - pad * 1.4);
-  const pathD = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.x).toFixed(1)} ${sy(p.y).toFixed(1)}`).join(" ");
-  const dots = pts.map((p) => `<circle cx="${sx(p.x)}" cy="${sy(p.y)}" r="3.5" fill="${color}" />`).join("");
-  document.getElementById(id).innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-      <line x1="${pad}" y1="${h - pad}" x2="${w - 15}" y2="${h - pad}" stroke="#cbd5e1" />
-      <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="#cbd5e1" />
-      <text x="${pad + 5}" y="20" fill="#64748b" font-size="11">Peak: ${maxY.toFixed(1)}</text>
-      <path d="${pathD}" fill="none" stroke="${color}" stroke-width="2.5" />
-      ${dots}
-    </svg>
-  `;
+  drawLine("u4-svg-1", f1.table.map((r) => ({ x: r.period, y: r.iterative })), PALETTE.marigold);
+  drawLine("u4-svg-2", f2.table.map((r) => ({ x: r.period, y: r.iterative })), PALETTE.emerald);
 }
 
 // =========================================================================
 // UNIT 5: GRAPHS & HUFFMAN
 // =========================================================================
+function drawGraphMap(net, bc, path, subVertices) {
+  const pos = {};
+  net.nodes.forEach((n) => { pos[n.id] = n; });
+  const subSet = new Set(subVertices || net.nodes.map((n) => n.id));
+  const bridges = new Set(bc.bridges.map((b) => [...b].sort().join("-")));
+  const cuts = new Set(bc.cut_points);
+  const pathSet = new Set();
+  for (let i = 0; i < path.length - 1; i++) pathSet.add([path[i], path[i + 1]].sort().join("-"));
+
+  const edges = net.edges
+    .map(([u, v]) => {
+      const k = [u, v].sort().join("-");
+      const a = pos[u], b = pos[v];
+      const inSub = subSet.has(u) && subSet.has(v);
+      const col = pathSet.has(k) ? PALETTE.emerald : bridges.has(k) ? PALETTE.coral : PALETTE.silverMuted;
+      const dash = bridges.has(k) ? "5 4" : "";
+      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${pathSet.has(k) ? 3.8 : 2}" stroke-dasharray="${dash}" opacity="${inSub ? 1 : 0.25}" />`;
+    })
+    .join("");
+
+  const nodes = net.nodes
+    .map((n) => {
+      const fill = cuts.has(n.id) ? PALETTE.marigold : PALETTE.aubergine;
+      const txtCol = cuts.has(n.id) ? PALETTE.aubergineDeep : PALETTE.silver;
+      const op = subSet.has(n.id) ? 1 : 0.3;
+      return `<g opacity="${op}">
+                <circle cx="${n.x}" cy="${n.y}" r="18" fill="${fill}" stroke="${PALETTE.silver}" stroke-width="2" />
+                <text x="${n.x}" y="${n.y + 4}" text-anchor="middle" fill="${txtCol}" font-size="12" font-weight="800">${esc(n.id)}</text>
+                <text x="${n.x}" y="${n.y + 32}" text-anchor="middle" fill="${PALETTE.silver}" font-size="10">${esc(n.label.split(":")[0])}</text>
+              </g>`;
+    })
+    .join("");
+
+  document.getElementById("u5-map-svg").innerHTML = `<svg viewBox="0 0 700 300" width="700" height="300">${edges}${nodes}</svg>`;
+}
+
+function drawSmallNetwork(containerId, nodeItems, edgeItems, getLabel) {
+  const n = nodeItems.length;
+  const w = 340, h = 190, cx = w / 2, cy = h / 2, r = 64;
+  const pos = {};
+  nodeItems.forEach((nd, i) => {
+    const id = typeof nd === "string" ? nd : nd.id;
+    const ang = (2 * Math.PI * i) / Math.max(1, n) - Math.PI / 2;
+    pos[id] = { x: cx + r * Math.cos(ang), y: cy + r * Math.sin(ang), label: getLabel(nd) };
+  });
+  const edges = edgeItems
+    .map((e) => {
+      const a = pos[e.from], b = pos[e.to];
+      if (!a || !b) return "";
+      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${PALETTE.marigold}" stroke-width="2" />`;
+    })
+    .join("");
+  const nodes = Object.keys(pos)
+    .map((id) => {
+      const p = pos[id];
+      return `<circle cx="${p.x}" cy="${p.y}" r="17" fill="${PALETTE.aubergine}" stroke="${PALETTE.silver}" stroke-width="1.8" />
+              <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="${PALETTE.marigoldBright}" font-size="10" font-weight="700">${esc(p.label)}</text>`;
+    })
+    .join("");
+  document.getElementById(containerId).innerHTML = `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">${edges}${nodes}</svg>`;
+}
+
+function drawDirectedCategoryGraph(containerId, dir) {
+  const coords = {
+    "CAT-GEN": { x: 65, y: 105 },
+    "CAT-DM": { x: 165, y: 105 },
+    "CAT-ALG": { x: 270, y: 52 },
+    "CAT-AI": { x: 270, y: 158 },
+    "CAT-NET": { x: 385, y: 52 },
+    "CAT-OPT": { x: 385, y: 158 },
+    "CAT-ARC": { x: 485, y: 105 },
+  };
+  const edges = dir.edges
+    .map((e) => {
+      const a = coords[e.from], b = coords[e.to];
+      const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
+      const x1 = a.x + (dx / dist) * 28, y1 = a.y + (dy / dist) * 16;
+      const x2 = b.x - (dx / dist) * 30, y2 = b.y - (dy / dist) * 18;
+      return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${PALETTE.marigold}" stroke-width="1.8" marker-end="url(#dir-arrow)" />`;
+    })
+    .join("");
+  const nodes = dir.nodes
+    .map((id) => {
+      const p = coords[id];
+      return `<rect x="${p.x - 32}" y="${p.y - 14}" width="64" height="28" rx="8" fill="${PALETTE.aubergine}" stroke="${PALETTE.silver}" stroke-width="1.5" />
+              <text x="${p.x}" y="${p.y + 4}" text-anchor="middle" fill="${PALETTE.silver}" font-size="10" font-weight="700">${esc(id)}</text>`;
+    })
+    .join("");
+  document.getElementById(containerId).innerHTML = `
+    <svg viewBox="0 0 550 210" width="550" height="210">
+      <defs>
+        <marker id="dir-arrow" markerWidth="7" markerHeight="7" refX="5" refY="3.5" orient="auto">
+          <polygon points="0 0, 7 3.5, 0 7" fill="${PALETTE.marigold}" />
+        </marker>
+      </defs>
+      ${edges}${nodes}
+    </svg>
+  `;
+}
+
 async function runUnit5() {
   const payload = {
     source: document.getElementById("u5-src").value,
     target: document.getElementById("u5-dst").value,
-    subgraph_cluster: "ALL",
+    subgraph_cluster: document.getElementById("u5-cluster").value,
     huffman_message: document.getElementById("u5-msg").value,
   };
   const d = await api("POST", "/api/units/5-graphs", payload);
   const net = d.undirected_network;
   const bc = d.biconnectivity;
   const huf = d.huffman_prefix_codes;
+  const dir = d.directed_recommendation_graph;
+  const bip = d.live_bipartite_borrowing_graph;
+  const sc = d.self_complementary_analysis;
 
   document.getElementById("u5-output").innerHTML = `
     <div class="two-col">
       <div class="subcard">
-        <h4>Library Map (Green = Shortest Path · Amber = Cut-Point · Red = Bridge)</h4>
+        <h4>Library Map (Emerald = Shortest Path · Marigold = Cut-Point · Coral = Bridge)</h4>
         <div class="svg-wrap" id="u5-map-svg"></div>
-        <div class="formula">Path: <strong>${esc(d.path_and_distances.shortest_path.join(" → "))}</strong> (${d.path_and_distances.shortest_distance} steps) · Cut-Points: [${bc.cut_points.join(", ")}] · Bridges: [${bc.bridges.map((b) => b.join("-")).join(", ")}]</div>
+        <div class="formula">
+          Shortest Path: <strong>${esc(d.path_and_distances.shortest_path.join(" → "))}</strong> (dist = ${d.path_and_distances.shortest_distance})<br/>
+          Sample Walk: ${esc(d.path_and_distances.sample_walk.join(" → "))}<br/>
+          Degree Sequence: [${net.degree_sequence.join(", ")}] · Handshaking ∑deg = ${net.handshaking_lemma.sum_of_degrees} = 2|E| (${net.handshaking_lemma.two_times_edges}) ✓
+        </div>
       </div>
       <div class="subcard">
         <h4>Huffman Prefix Codes</h4>
-        <div class="formula">Compressed: <strong>${huf.huffman_total_bits} bits</strong> vs ${huf.ascii_8bit_total_bits} ASCII bits (Saved <strong>${huf.compression_vs_ascii_pct}%</strong>)</div>
-        <div class="table-box" style="max-height:220px;">
-          <table><thead><tr><th>Char</th><th>Freq</th><th>Code</th></tr></thead>
-            <tbody>${huf.code_table.map((r) => `<tr><td><code>${esc(r.symbol)}</code></td><td>${r.frequency}</td><td><code>${esc(r.code)}</code></td></tr>`).join("")}</tbody>
+        <div class="formula">
+          Prefix-Free: ${pill(huf.is_prefix_free, "TRUE", "FALSE")} · Roundtrip Decoded: ${pill(huf.roundtrip_verified, "VERIFIED", "FAIL")}<br/>
+          Huffman: <strong>${huf.huffman_total_bits} bits</strong> vs ASCII: ${huf.ascii_8bit_total_bits} bits (Saved <strong>${huf.compression_vs_ascii_pct}%</strong>)<br/>
+          Bitstream: <code style="word-break:break-all;">${esc(huf.encoded_bitstream)}</code>
+        </div>
+        <div class="table-box" style="max-height:200px;">
+          <table><thead><tr><th>Char</th><th>Freq</th><th>Code</th><th>Len</th></tr></thead>
+            <tbody>${huf.code_table.map((r) => `<tr><td><code>${esc(r.symbol)}</code></td><td>${r.frequency}</td><td><code>${esc(r.code)}</code></td><td>${r.length}</td></tr>`).join("")}</tbody>
           </table>
         </div>
       </div>
     </div>
-    <details>
-      <summary>View Block Graph, Cut-Point Graph &amp; Graph Properties</summary>
-      <div class="formula" style="margin-top:0.5rem;">
-        Handshaking Lemma: ∑deg = ${net.handshaking_lemma.sum_of_degrees} = 2|E| (${net.handshaking_lemma.two_times_edges}) ✓<br/>
-        Blocks (${bc.blocks.length}): ${bc.blocks.map((b) => `${b.id}:{${b.vertices.join(",")}}`).join(" | ")}<br/>
-        Block Graph Edges: ${bc.block_graph.edges.map((e) => `${e.from}-${e.to}`).join(", ")} · Cut-Point Graph Edges: ${bc.cut_point_graph.edges.map((e) => `${e.from}-${e.to}`).join(", ")}<br/>
-        P₄ Self-Complementary (G ≅ Ḡ): ${d.self_complementary_analysis.is_self_complementary}
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Block Graph (Blocks = ${bc.blocks.length}, Cut-Points = [${bc.cut_points.join(", ")}])</h4>
+        <div class="svg-wrap" id="u5-block-svg"></div>
       </div>
-    </details>
+      <div class="subcard">
+        <h4>Cut-Point Graph &amp; Bridges ([${bc.bridges.map((b) => b.join("-")).join(", ")}])</h4>
+        <div class="svg-wrap" id="u5-cut-svg"></div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Directed Recommendation Graph (∑in = ∑out = ${dir.edges.length})</h4>
+        <div class="svg-wrap" id="u5-dir-svg"></div>
+        <div class="formula">Directed Path CAT-GEN → CAT-ARC: ${esc((dir.directed_path_gen_to_arc || []).join(" → "))}</div>
+      </div>
+      <div class="subcard">
+        <h4>All-Pairs Shortest Distance Matrix &amp; Self-Complementary P₄</h4>
+        <div class="table-box" style="max-height:190px;">
+          <table>
+            <thead><tr><th></th>${d.path_and_distances.distance_matrix_labels.map((l) => `<th>${esc(l)}</th>`).join("")}</tr></thead>
+            <tbody>${d.path_and_distances.distance_matrix.map((row, i) => `<tr><th>${esc(d.path_and_distances.distance_matrix_labels[i])}</th>${row.map((v) => `<td>${v}</td>`).join("")}</tr>`).join("")}</tbody>
+          </table>
+        </div>
+        <div class="formula" style="margin-top:0.55rem;">
+          P₄ Self-Complementary (G ≅ Ḡ): ${pill(sc.is_self_complementary, "ISOMORPHIC", "NO")} · ${esc(sc.reason)}<br/>
+          Live Bipartite Borrowing Graph: ${bip.student_vertices} Students + ${bip.book_vertices} Books, ${bip.edge_count} Loan Edges
+        </div>
+      </div>
+    </div>
   `;
 
-  drawGraphMap(net, bc, d.path_and_distances.shortest_path);
-}
-
-function drawGraphMap(net, bc, path) {
-  const pos = {};
-  net.nodes.forEach((n) => { pos[n.id] = n; });
-  const bridges = new Set(bc.bridges.map((b) => [...b].sort().join("-")));
-  const cuts = new Set(bc.cut_points);
-  const pathSet = new Set();
-  for (let i = 0; i < path.length - 1; i++) pathSet.add([path[i], path[i + 1]].sort().join("-"));
-
-  const edges = net.edges.map(([u, v]) => {
-    const k = [u, v].sort().join("-");
-    const a = pos[u], b = pos[v];
-    const col = pathSet.has(k) ? "#16a34a" : bridges.has(k) ? "#dc2626" : "#94a3b8";
-    const dash = bridges.has(k) ? "5 4" : "";
-    return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke="${col}" stroke-width="${pathSet.has(k) ? 3.5 : 2}" stroke-dasharray="${dash}" />`;
-  }).join("");
-
-  const nodes = net.nodes.map((n) => {
-    const fill = cuts.has(n.id) ? "#f59e0b" : "#2563eb";
-    return `<circle cx="${n.x}" cy="${n.y}" r="17" fill="${fill}" stroke="#fff" stroke-width="2" />
-            <text x="${n.x}" y="${n.y + 4}" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">${esc(n.id)}</text>
-            <text x="${n.x}" y="${n.y + 30}" text-anchor="middle" fill="#475569" font-size="10">${esc(n.label.split(":")[0])}</text>`;
-  }).join("");
-
-  document.getElementById("u5-map-svg").innerHTML = `<svg viewBox="0 0 700 300" width="700" height="300">${edges}${nodes}</svg>`;
+  drawGraphMap(net, bc, d.path_and_distances.shortest_path, d.induced_subgraph.vertices);
+  drawSmallNetwork("u5-block-svg", bc.block_graph.nodes, bc.block_graph.edges, (n) => n.id);
+  drawSmallNetwork("u5-cut-svg", bc.cut_point_graph.nodes, bc.cut_point_graph.edges, (n) => n.id);
+  drawDirectedCategoryGraph("u5-dir-svg", dir);
 }
 
 // =========================================================================
 // UNIT 6: AI OPTIMIZATION
 // =========================================================================
+function drawGdChart(exps) {
+  const cols = [PALETTE.emerald, PALETTE.marigold, PALETTE.sky, PALETTE.coral];
+  const w = 480, h = 215, pad = 36;
+  let maxIt = 1, maxL = 15;
+  exps.forEach((e) =>
+    e.trajectory.forEach((pt) => {
+      maxIt = Math.max(maxIt, pt.iter);
+      if (Math.abs(pt.loss) < 500) maxL = Math.max(maxL, Math.abs(pt.loss));
+    })
+  );
+  const sx = (i) => pad + (i / maxIt) * (w - pad * 1.45);
+  const sy = (l) => h - pad - (Math.min(Math.max(l, 0), maxL) / maxL) * (h - pad * 1.45);
+
+  const lines = exps
+    .map((e, idx) => {
+      const pts = e.trajectory.filter((p) => p.loss <= maxL * 1.4 && p.loss >= -maxL);
+      const dAttr = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.iter).toFixed(1)} ${sy(p.loss).toFixed(1)}`).join(" ");
+      return `<path d="${dAttr}" fill="none" stroke="${cols[idx % cols.length]}" stroke-width="2.4" />`;
+    })
+    .join("");
+
+  const legend = exps
+    .map(
+      (e, idx) => `
+    <rect x="${w - 118}" y="${15 + idx * 18}" width="10" height="10" rx="2" fill="${cols[idx % cols.length]}" />
+    <text x="${w - 102}" y="${24 + idx * 18}" fill="${PALETTE.silver}" font-size="11">η = ${e.learning_rate}</text>
+  `
+    )
+    .join("");
+
+  document.getElementById("u6-gd-svg").innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
+      <line x1="${pad}" y1="${h - pad}" x2="${w - 15}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="${PALETTE.gridLine}" />
+      <text x="${pad + 6}" y="20" fill="${PALETTE.silver}" font-size="11">Loss L(x,y)</text>
+      ${lines}${legend}
+    </svg>
+  `;
+}
+
 async function runUnit6() {
-  const lrs = document.getElementById("u6-lrs").value
-    .split(",").map((x) => parseFloat(x.trim())).filter((x) => !Number.isNaN(x) && x > 0);
+  const lrs = document
+    .getElementById("u6-lrs")
+    .value.split(",")
+    .map((x) => parseFloat(x.trim()))
+    .filter((x) => !Number.isNaN(x) && x > 0);
   const payload = {
-    a: 2.0, b: 1.5, c: 0.8, x0: 6.0, y0: 4.0, eval_x: 2.0, eval_y: 1.0,
+    a: Number(document.getElementById("u6-a").value),
+    b: Number(document.getElementById("u6-b").value),
+    c: Number(document.getElementById("u6-c").value),
+    x0: Number(document.getElementById("u6-x0").value),
+    y0: Number(document.getElementById("u6-y0").value),
+    eval_x: Number(document.getElementById("u6-ex").value),
+    eval_y: Number(document.getElementById("u6-ey").value),
     learning_rates: lrs.length ? lrs : [0.04, 0.15, 0.35, 0.52],
-    iterations: 35,
+    iterations: Number(document.getElementById("u6-iters").value),
     budget: Number(document.getElementById("u6-budget").value),
-    price_x: 5.0, price_y: 4.0,
+    price_x: Number(document.getElementById("u6-px").value),
+    price_y: Number(document.getElementById("u6-py").value),
     alpha: Number(document.getElementById("u6-alpha").value),
     beta: Number(document.getElementById("u6-beta").value),
   };
   const d = await api("POST", "/api/units/6-optimization", payload);
+  const lf = d.loss_function;
   const lg = d.lagrange_multipliers;
   const hs = d.hessian_and_convexity;
 
   document.getElementById("u6-output").innerHTML = `
     <div class="three-col">
       <div class="subcard">
-        <h4>Optimal Budget Split (Lagrange)</h4>
-        <div class="formula">STEM Copies x* = <strong>${lg.optimal_x}</strong><br/>Theory Copies y* = <strong>${lg.optimal_y}</strong><br/>Utility U* = ${lg.optimal_utility}</div>
+        <h4>Gradient &amp; Partial Derivatives</h4>
+        <div class="formula">${esc(lf.formula)}<br/>${esc(lf.partial_dx)}<br/>${esc(lf.partial_dy)}<br/>∇L(${lf.eval_point.x}, ${lf.eval_point.y}) = <strong>[${lf.gradient_at_eval.join(", ")}]</strong> · ‖∇L‖ = ${lf.gradient_norm}</div>
       </div>
       <div class="subcard">
-        <h4>Hessian Convexity</h4>
-        <div class="formula">Eigenvalues: [${hs.eigenvalues.join(", ")}]<br/><strong>${esc(hs.classification)}</strong></div>
+        <h4>Hessian Matrix &amp; Convexity</h4>
+        <div class="formula">H = [[${hs.matrix[0].join(", ")}], [${hs.matrix[1].join(", ")}]]<br/>det(H) = ${hs.determinant} · tr(H) = ${hs.trace} · λ = [${hs.eigenvalues.join(", ")}]<br/><strong>${esc(hs.classification)}</strong><br/>Max Stable LR &lt; ${hs.max_stable_learning_rate}</div>
       </div>
       <div class="subcard">
-        <h4>Gradient at Start</h4>
-        <div class="formula">∇L(2,1) = [${d.loss_function.gradient_at_eval.join(", ")}]<br/>Max Stable LR &lt; ${hs.max_stable_learning_rate}</div>
+        <h4>Lagrange Multiplier Allocation</h4>
+        <div class="formula">${esc(lg.lagrangian)}<br/>STEM x* = <strong>${lg.optimal_x}</strong> · Theory y* = <strong>${lg.optimal_y}</strong><br/>Utility U* = ${lg.optimal_utility} · Shadow Price λ* = ${lg.lambda_shadow_price}</div>
+        <p class="small muted" style="margin:0.35rem 0 0;">${esc(hs.convex_set_note)}</p>
       </div>
     </div>
+
     <div class="two-col">
       <div class="subcard">
         <h4>Gradient Descent Convergence</h4>
         <div class="svg-wrap" id="u6-gd-svg"></div>
       </div>
       <div class="subcard">
-        <h4>Learning Rate Comparison</h4>
+        <h4>Learning Rate Experiment Comparison</h4>
         <div class="table-box">
-          <table><thead><tr><th>Learning Rate</th><th>Status</th><th>Final Loss</th></tr></thead>
-            <tbody>${d.gradient_descent_experiments.map((e) => `<tr><td>η = ${e.learning_rate}</td><td><span class="pill ${e.status === "CONVERGED" ? "pill-ok" : e.status.includes("DIVERG") ? "pill-err" : "pill-warn"}">${esc(e.status)}</span></td><td>${e.final_loss}</td></tr>`).join("")}</tbody>
+          <table><thead><tr><th>η</th><th>Status</th><th>Final (x, y)</th><th>Final Loss</th></tr></thead>
+            <tbody>${d.gradient_descent_experiments.map((e) => `<tr><td>${e.learning_rate}</td><td><span class="pill ${e.status === "CONVERGED" ? "pill-ok" : e.status.includes("DIVERG") ? "pill-err" : "pill-warn"}">${esc(e.status)}</span></td><td>(${e.final_x}, ${e.final_y})</td><td>${e.final_loss}</td></tr>`).join("")}</tbody>
           </table>
         </div>
+      </div>
+    </div>
+
+    <div class="subcard">
+      <h4>AI Multivariable Book Recommendation Ranking (Live Catalog)</h4>
+      <div class="table-box">
+        <table><thead><tr><th>Rank</th><th>Title</th><th>Category</th><th>Demand</th><th>Avail</th><th>Score</th></tr></thead>
+          <tbody>${(d.book_recommendations || []).map((b, idx) => `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(b.title)}</td><td><span class="pill pill-info">${esc(b.category_code)}</span></td><td>${b.demand_score}</td><td>${b.available_copies}/${b.total_copies}</td><td><span class="pill pill-ok">${b.recommendation_score}</span></td></tr>`).join("")}</tbody>
+        </table>
       </div>
     </div>
   `;
@@ -584,35 +1046,42 @@ async function runUnit6() {
   drawGdChart(d.gradient_descent_experiments);
 }
 
-function drawGdChart(exps) {
-  const cols = ["#16a34a", "#2563eb", "#d97706", "#dc2626"];
-  const w = 480, h = 210, pad = 36;
-  let maxIt = 1, maxL = 15;
-  exps.forEach((e) => e.trajectory.forEach((pt) => {
-    maxIt = Math.max(maxIt, pt.iter);
-    if (pt.loss < 400) maxL = Math.max(maxL, pt.loss);
-  }));
-  const sx = (i) => pad + (i / maxIt) * (w - pad * 1.4);
-  const sy = (l) => h - pad - (Math.min(l, maxL) / maxL) * (h - pad * 1.4);
+// =========================================================================
+// BACKEND & LIVE TRACE INSPECTOR
+// =========================================================================
+async function loadBackendInspector() {
+  const [arch, logs] = await Promise.all([api("GET", "/api/backend/architecture"), api("GET", "/api/backend/logs")]);
 
-  const lines = exps.map((e, idx) => {
-    const pts = e.trajectory.filter((p) => p.loss <= maxL * 1.4);
-    const dAttr = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${sx(p.iter).toFixed(1)} ${sy(p.loss).toFixed(1)}`).join(" ");
-    return `<path d="${dAttr}" fill="none" stroke="${cols[idx % cols.length]}" stroke-width="2.2" />`;
-  }).join("");
-
-  const legend = exps.map((e, idx) => `
-    <rect x="${w - 115}" y="${15 + idx * 17}" width="10" height="10" fill="${cols[idx % cols.length]}" />
-    <text x="${w - 100}" y="${24 + idx * 17}" fill="#334155" font-size="11">η=${e.learning_rate}</text>
-  `).join("");
-
-  document.getElementById("u6-gd-svg").innerHTML = `
-    <svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}">
-      <line x1="${pad}" y1="${h - pad}" x2="${w - 15}" y2="${h - pad}" stroke="#cbd5e1" />
-      <line x1="${pad}" y1="15" x2="${pad}" y2="${h - pad}" stroke="#cbd5e1" />
-      <text x="${pad + 5}" y="20" fill="#64748b" font-size="11">Loss L(x,y)</text>
-      ${lines}${legend}
-    </svg>
+  document.getElementById("backend-output").innerHTML = `
+    <div class="alert alert-warn" style="margin-bottom:1rem;">
+      <strong>Stack:</strong> ${esc(arch.framework)}
+    </div>
+    <div class="two-col">
+      <div class="subcard">
+        <h4>6-Layer Request Lifecycle</h4>
+        <div class="table-box">
+          <table><thead><tr><th>#</th><th>Layer</th><th>Role</th></tr></thead>
+            <tbody>${arch.request_lifecycle.map((l) => `<tr><td>${l.step}</td><td><strong>${esc(l.layer)}</strong></td><td class="small">${esc(l.role)}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>SQLite Tables &amp; Live Row Counts</h4>
+        <div class="table-box">
+          <table><thead><tr><th>Table</th><th>Rows</th><th>Columns</th></tr></thead>
+            <tbody>${arch.database_tables.map((t) => `<tr><td><code>${esc(t.table)}</code></td><td><strong>${t.row_count}</strong></td><td class="small">${t.columns.map((c) => esc(c.name)).join(", ")}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="subcard">
+      <h4>Live Request Execution Traces</h4>
+      <div class="table-box">
+        <table><thead><tr><th>Method</th><th>Path</th><th>Module</th><th>Latency</th><th>Pipeline</th></tr></thead>
+          <tbody>${logs.persisted_logs.slice(0, 15).map((r) => `<tr><td><span class="pill pill-info">${esc(r.method)}</span></td><td><code>${esc(r.path)}</code></td><td>${esc(r.module)}</td><td>${r.latency_ms}ms</td><td class="small">${esc(r.pipeline_summary)}</td></tr>`).join("")}</tbody>
+        </table>
+      </div>
+    </div>
   `;
 }
 
@@ -628,6 +1097,7 @@ function switchTab(tabName) {
   if (tabName === "unit4" && !document.getElementById("u4-output").innerHTML) runUnit4();
   if (tabName === "unit5" && !document.getElementById("u5-output").innerHTML) runUnit5();
   if (tabName === "unit6" && !document.getElementById("u6-output").innerHTML) runUnit6();
+  if (tabName === "backend") loadBackendInspector();
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
@@ -655,6 +1125,58 @@ window.addEventListener("DOMContentLoaded", async () => {
     fb.textContent = res.message;
   });
 
+  document.getElementById("book-search").addEventListener("input", (e) => {
+    state.bookQuery = e.target.value;
+    if (state.overview) renderBooksTable(state.overview.books);
+  });
+
+  document.getElementById("add-student-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("circ-feedback");
+    try {
+      const res = await api("POST", "/api/library/students", {
+        usn: document.getElementById("new-stu-usn").value,
+        card_id: document.getElementById("new-stu-card").value,
+        name: document.getElementById("new-stu-name").value,
+        department: document.getElementById("new-stu-dept").value,
+        semester: Number(document.getElementById("new-stu-sem").value),
+        borrow_limit: Number(document.getElementById("new-stu-limit").value),
+      });
+      state.overview = res.overview;
+      renderOverview(res.overview);
+      fb.className = "alert alert-ok";
+      fb.textContent = res.message;
+      e.target.reset();
+    } catch (err) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+    }
+  });
+
+  document.getElementById("add-book-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("circ-feedback");
+    try {
+      const res = await api("POST", "/api/library/books", {
+        isbn: document.getElementById("new-bk-isbn").value,
+        title: document.getElementById("new-bk-title").value,
+        author: document.getElementById("new-bk-author").value,
+        category_code: document.getElementById("new-bk-cat").value,
+        total_copies: Number(document.getElementById("new-bk-copies").value),
+        demand_score: Number(document.getElementById("new-bk-demand").value),
+        priority_level: document.getElementById("new-bk-prio").value,
+      });
+      state.overview = res.overview;
+      renderOverview(res.overview);
+      fb.className = "alert alert-ok";
+      fb.textContent = res.message;
+      e.target.reset();
+    } catch (err) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+    }
+  });
+
   document.getElementById("btn-issue-book").addEventListener("click", () => runCirculation("/api/library/issue"));
   document.getElementById("btn-reserve-book").addEventListener("click", () => runCirculation("/api/library/reserve"));
 
@@ -680,6 +1202,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btn-run-u4").addEventListener("click", runUnit4);
   document.getElementById("btn-run-u5").addEventListener("click", runUnit5);
   document.getElementById("btn-run-u6").addEventListener("click", runUnit6);
+  document.getElementById("btn-refresh-backend").addEventListener("click", loadBackendInspector);
 
   document.getElementById("btn-u4-distinct").addEventListener("click", () => {
     document.getElementById("u4-c1").value = "1.0";
@@ -690,6 +1213,30 @@ window.addEventListener("DOMContentLoaded", async () => {
     document.getElementById("u4-c1").value = "4.0";
     document.getElementById("u4-c2").value = "-4.0";
     runUnit4();
+  });
+  document.getElementById("btn-u4-complex").addEventListener("click", () => {
+    document.getElementById("u4-c1").value = "1.0";
+    document.getElementById("u4-c2").value = "-1.0";
+    runUnit4();
+  });
+
+  document.getElementById("btn-u6-convex").addEventListener("click", () => {
+    document.getElementById("u6-a").value = "2.0";
+    document.getElementById("u6-b").value = "1.5";
+    document.getElementById("u6-c").value = "0.8";
+    runUnit6();
+  });
+  document.getElementById("btn-u6-saddle").addEventListener("click", () => {
+    document.getElementById("u6-a").value = "1.0";
+    document.getElementById("u6-b").value = "-1.0";
+    document.getElementById("u6-c").value = "2.0";
+    runUnit6();
+  });
+  document.getElementById("btn-u6-concave").addEventListener("click", () => {
+    document.getElementById("u6-a").value = "-2.0";
+    document.getElementById("u6-b").value = "-1.5";
+    document.getElementById("u6-c").value = "0.4";
+    runUnit6();
   });
 
   await restoreSession();
