@@ -21,6 +21,7 @@ from backend.main import app
 def reset_db():
     init_db(force_reseed=True)
     yield
+    init_db(force_reseed=True)
 
 
 def test_unit1_logic_equivalence_and_rules():
