@@ -1500,9 +1500,17 @@ def get_backend_logs(db: Session = Depends(get_db)) -> Dict[str, Any]:
     }
 
 
-# Serve Frontend Static Assets
+# Serve Frontend Static Assets with no-cache in dev/demo so browser always gets fresh UI
 if FRONTEND_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(FRONTEND_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _no_stale_static_cache(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+    return response
 
 
 @app.get("/")
@@ -1510,4 +1518,4 @@ def serve_index():
     index_path = FRONTEND_DIR / "index.html"
     if not index_path.exists():
         return JSONResponse({"error": "Frontend index.html not found"}, status_code=404)
-    return FileResponse(str(index_path))
+    return FileResponse(str(index_path), headers={"Cache-Control": "no-store, max-age=0"})

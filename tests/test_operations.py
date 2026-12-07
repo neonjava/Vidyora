@@ -54,6 +54,14 @@ def test_qr_scan_checkin_checkout_email_reminders_and_csv_import():
         assert r_in.json()["operation"] == "CHECK_IN"
         assert r_in.json()["success"] is True
 
+        # 3b. Book-only scan check-in on an active loan (Book 1 -> checks in Student 1's loan)
+        r_book_only = client.post("/api/library/scan", headers=hdr, json={"code": "978-1260091991"})
+        assert r_book_only.status_code == 200
+        assert r_book_only.json()["operation"] == "CHECK_IN"
+
+        # 3c. Unknown QR code -> 404
+        assert client.post("/api/library/scan", headers=hdr, json={"code": "UNKNOWN-ISBN"}).status_code == 404
+
         # 4. Bulk CSV Book Import (2 new + 1 duplicate + 1 bad category)
         csv_payload = (
             "isbn,title,author,category_code,total_copies,demand_score,priority_level\n"

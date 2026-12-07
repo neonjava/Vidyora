@@ -852,6 +852,15 @@ body.theme-light table { color: #260922; }
 body.theme-light th { background: rgba(58, 15, 52, 0.92); color: #FFD147; }
 body.theme-light .table-box { background: rgba(255, 255, 255, 0.72); border-color: rgba(58, 15, 52, 0.15); }
 body.theme-light .formula { background: rgba(255, 255, 255, 0.85); color: #260922; border-color: rgba(58, 15, 52, 0.16); }
+body.theme-light .alert { background: rgba(255, 255, 255, 0.78); color: #260922; border-color: rgba(58, 15, 52, 0.2); }
+body.theme-light .alert-ok { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
+body.theme-light .alert-warn { background: #FEF3C7; color: #92400E; border-color: #FCD34D; }
+body.theme-light .alert-err { background: #FEE2E2; color: #991B1B; border-color: #FCA5A5; }
+body.theme-light .btn-outline { background: rgba(255, 255, 255, 0.78); color: #7C5400; border-color: #B47E00; }
+body.theme-light .btn-outline:hover { background: rgba(234, 170, 0, 0.2); color: #3A0F34; }
+body.theme-light .btn-light { background: rgba(58, 15, 52, 0.08); border-color: rgba(58, 15, 52, 0.22); }
+body.theme-light .trace-badge { background: rgba(234, 170, 0, 0.22); color: #5C3D00; border-color: rgba(180, 126, 0, 0.45); }
+body.theme-light code { background: rgba(58, 15, 52, 0.1); color: #3A0F34; }
 body.theme-light .svg-wrap { background: #260922; }
 body.theme-light .pill-ok { background: #DCFCE7; color: #166534; border-color: #86EFAC; }
 body.theme-light .pill-warn { background: #FEF3C7; color: #92400E; border-color: #FCD34D; }
