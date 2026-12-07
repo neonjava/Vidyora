@@ -4,9 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Intelligent Library Management System</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2.0.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=4.0.0" />
 </head>
 <body>
+  <canvas id="leaves" aria-hidden="true"></canvas>
   <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <!-- LOGIN SCREEN -->
@@ -15,11 +16,37 @@
     <div class="login-orb login-orb-2" aria-hidden="true"></div>
     <div class="login-orb login-orb-3" aria-hidden="true"></div>
 
-    <div class="login-card" id="login-card">
+    <div class="login-shell">
+      <aside class="login-showcase" aria-label="Library Highlights">
+        <div>
+          <img class="showcase-photo" src="/static/assets/library-hall.jpg" alt="Modern sunlit university reading hall with cyan glass study zones" />
+          <h2 style="margin:.9rem 0 .25rem;color:var(--maroon);">Smart Campus Library</h2>
+          <p class="muted small" style="margin:0;">Simple, fast access to textbooks, QR circulation, AI recommendations, and reading spaces.</p>
+        </div>
+        <ul class="guide-list">
+          <li class="guide-item">
+            <span class="guide-step">1</span>
+            <div><strong>AI Search &amp; Eligibility</strong>Find available titles cleanly and check your borrowing status in one click.</div>
+          </li>
+          <li class="guide-item">
+            <span class="guide-step">2</span>
+            <div><strong>Instant QR Issue &amp; Online Renew</strong>Skip desk queues with self-service QR codes and one-click loan renewals.</div>
+          </li>
+          <li class="guide-item">
+            <span class="guide-step">3</span>
+            <div><strong>Clear Shelf Navigation</strong>Locate exact book wings across the campus reading hall and math/CS stacks.</div>
+          </li>
+        </ul>
+      </aside>
+
+      <div class="login-card" id="login-card">
       <div class="login-brand">
-        <span class="badge">GMU · UE25CS2301</span>
-        <h1>Intelligent Library System</h1>
-        <p id="login-role-hint" class="muted">Sign in to access your role-based library workspace</p>
+        <div class="login-brand-row">
+          <span class="logo" aria-hidden="true">GM</span>
+          <span class="badge">GMU · UE25CS2301</span>
+        </div>
+        <h1>Welcome back</h1>
+        <p id="login-role-hint" class="muted">Sign in to Intelligent Library System</p>
       </div>
 
       <div class="role-switch" id="role-switch" data-role="librarian" role="tablist" aria-label="Select Role">
@@ -68,44 +95,75 @@
         </details>
       </div>
     </div>
+    </div>
   </div>
 
-  <!-- MAIN APPLICATION -->
+  <!-- MAIN APPLICATION (Floating Glass Island + Content) -->
   <div id="app-shell" class="hidden">
-    <div class="app-header-sticky">
-      <header class="topbar">
-        <div class="brand">
-          <span class="badge">UE25CS2301</span>
-          <div>
-            <h1 id="portal-title">Intelligent Library System</h1>
-            <p id="portal-subtitle">AI-Powered Circulation &amp; Insights</p>
-          </div>
-        </div>
-        <div class="top-actions">
-          <span id="live-trace-pill" class="trace-badge hidden">Ready</span>
-          <span id="user-badge" class="user-pill"></span>
-          <button id="btn-theme-toggle" class="btn btn-light btn-sm" type="button" aria-pressed="false" aria-label="Toggle dark or light glass theme">Light Mode</button>
-          <button id="btn-reset-db" class="btn btn-light btn-sm staff-only" type="button">Reset</button>
-          <button id="btn-logout" class="btn btn-outline btn-sm" type="button">Logout</button>
-        </div>
-      </header>
+    <header class="topbar">
+      <div class="brand" title="GMU Intelligent Library">
+        <span class="logo" aria-hidden="true">GM</span>
+        <span class="brand-name" id="portal-title">GMU Library</span>
+      </div>
 
-      <nav class="nav-bar" id="main-tabs" aria-label="Primary Navigation">
+      <nav class="nav" id="main-tabs" aria-label="Primary Navigation">
         <!-- Admin Tab -->
-        <button class="nav-btn admin-only hidden" data-tab="admin-console">Admin Console</button>
+        <button class="nav-btn admin-only hidden" data-tab="admin-console" title="Admin Console">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7l7-4z"/></svg>
+          <span>Admin</span>
+        </button>
 
         <!-- Staff (Admin & Librarian) Tabs -->
-        <button class="nav-btn staff-only active" data-tab="overview">Circulation Desk</button>
-        <button class="nav-btn staff-only" data-tab="analytics">Analytics</button>
-        <button class="nav-btn staff-only" data-tab="insights-lab">Insights Lab (Units 1–6)</button>
-        <button class="nav-btn staff-only" data-tab="backend">API &amp; DB</button>
+        <button class="nav-btn staff-only active" data-tab="overview" title="Circulation Desk">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Desk</span>
+        </button>
+        <button class="nav-btn staff-only" data-tab="analytics" title="Analytics & Forecasting">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M4 20V10m6 10V4m6 16v-7m4 7V8"/></svg>
+          <span>Analytics</span>
+        </button>
+        <button class="nav-btn staff-only" data-tab="insights-lab" title="Insights Lab (Units 1-6)">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M9 3h6m-5 0v5l-5 9a2 2 0 0 0 1.7 3h10.6a2 2 0 0 0 1.7-3l-5-9V3"/></svg>
+          <span>Insights Lab</span>
+        </button>
+        <button class="nav-btn staff-only" data-tab="backend" title="API & DB Inspector">
+          <svg class="ic" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+          <span>API &amp; DB</span>
+        </button>
 
         <!-- Student Tabs -->
-        <button class="nav-btn student-only hidden" data-tab="student-home">My Dashboard</button>
-        <button class="nav-btn student-only hidden" data-tab="student-browse">AI Search &amp; Browse</button>
-        <button class="nav-btn student-only hidden" data-tab="student-eligibility">My Eligibility</button>
+        <button class="nav-btn student-only hidden" data-tab="student-home" title="My Dashboard">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+          <span>Home</span>
+        </button>
+        <button class="nav-btn student-only hidden" data-tab="student-browse" title="AI Search & Browse">
+          <svg class="ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <span>AI Search</span>
+        </button>
+        <button class="nav-btn student-only hidden" data-tab="student-eligibility" title="My Eligibility">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>
+          <span>Eligibility</span>
+        </button>
       </nav>
-    </div>
+
+      <div class="clock" id="island-clock" title="College Day Progress (09:00–16:00)" style="--p:45">
+        <i class="ring" aria-hidden="true"></i>
+        <span class="clock-date" id="clock-date">Mon, 7 Dec</span>
+        <b class="clock-time" id="clock-time">11:00</b>
+      </div>
+
+      <div class="who">
+        <span id="live-trace-pill" class="trace-badge hidden">Ready</span>
+        <span id="user-badge" class="user-pill"></span>
+        <span id="user-avatar" class="avatar" title="Signed in user">L</span>
+        <button id="btn-theme-toggle" class="btn btn-light btn-sm" type="button" aria-pressed="false" aria-label="Toggle light or dark glass theme">Dark Mode</button>
+        <button id="btn-reset-db" class="btn btn-light btn-sm staff-only" type="button">Reset</button>
+        <button id="btn-logout" class="icon-btn" type="button" title="Log out" aria-label="Logout">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+        </button>
+      </div>
+    </header>
+    <p id="portal-subtitle" class="hidden"></p>
 
     <main id="main-content" class="container">
       <!-- ============================================================= -->
@@ -113,8 +171,9 @@
       <!-- ============================================================= -->
       <section id="tab-admin-console" class="panel">
         <div class="page-intro">
-          <h2>System Administrator Console</h2>
-          <p>Manage RBAC users &amp; roles, dispatch overdue email reminders, and review immutable audit logs.</p>
+          <p class="muted">System Administration</p>
+          <h2 class="hero-name">Admin Console</h2>
+          <p class="muted">Manage RBAC users &amp; roles, dispatch overdue email reminders, and review audit logs.</p>
         </div>
 
         <div class="stats-row" id="admin-kpis"></div>
@@ -167,7 +226,8 @@
       <!-- ============================================================= -->
       <section id="tab-student-home" class="panel">
         <div class="page-intro">
-          <h2 id="stu-welcome">Student Dashboard</h2>
+          <p class="muted">Student Library Portal</p>
+          <h2 id="stu-welcome" class="hero-name">Student Dashboard</h2>
           <p id="stu-profile-line" class="muted"></p>
         </div>
 
@@ -179,6 +239,30 @@
           <div class="btn-row" style="margin:0;">
             <button class="btn btn-primary" id="btn-stu-go-browse" type="button">AI Search &amp; Browse Books</button>
             <button class="btn btn-outline" id="btn-stu-go-elig" type="button">Check My Eligibility</button>
+          </div>
+        </div>
+
+        <div class="zone-gallery" aria-label="Library Spaces Visual Guide">
+          <div class="zone-card">
+            <img class="zone-img" src="/static/assets/library-hall.jpg" alt="Quiet Reading Hall" />
+            <div class="zone-body">
+              <div class="zone-title">Reading Hall (Floor 1)</div>
+              <p class="zone-desc">Daylit study tables, group glass pods, and quiet individual desks.</p>
+            </div>
+          </div>
+          <div class="zone-card">
+            <img class="zone-img" src="/static/assets/library-desk.jpg" alt="Circulation Desk and Self-Service QR Kiosk" />
+            <div class="zone-body">
+              <div class="zone-title">Circulation Desk &amp; Kiosk</div>
+              <p class="zone-desc">Self-service QR check-in/out kiosk, returns counter, and librarian help.</p>
+            </div>
+          </div>
+          <div class="zone-card">
+            <img class="zone-img" src="/static/assets/library-stacks.jpg" alt="CS, Math, and Engineering Book Stacks" />
+            <div class="zone-body">
+              <div class="zone-title">Core Tech Stacks (Wings A–E)</div>
+              <p class="zone-desc">Computer science, discrete math, algorithms, and AI textbooks.</p>
+            </div>
           </div>
         </div>
 
@@ -208,6 +292,13 @@
         <div class="page-intro">
           <h2>AI Semantic Search &amp; Book Catalog</h2>
           <p>Try natural-language queries or typos like <code>"ml"</code>, <code>"algoritms cormn"</code>, or <code>"convex optimization"</code>.</p>
+        </div>
+        <div class="catalog-banner">
+          <img src="/static/assets/library-stacks.jpg" alt="Computer science and mathematics library collection" />
+          <div>
+            <h3 style="margin:0 0 .25rem;color:var(--maroon);">Find Textbooks Fast</h3>
+            <p class="muted small" style="margin:0;">Type any topic, author surname, or partial title below. Our fuzzy + semantic search highlights available copies and lets you reserve or borrow immediately.</p>
+          </div>
         </div>
         <div class="card">
           <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.8rem;">
@@ -336,7 +427,7 @@
                   <button type="submit" class="btn btn-primary">Add Book</button>
                 </div>
               </form>
-              <div style="margin-top:0.9rem;padding-top:0.8rem;border-top:1px solid var(--glass-border-soft);">
+              <div style="margin-top:0.9rem;padding-top:0.8rem;border-top:1px solid var(--border);">
                 <label>Bulk CSV Import (<code>isbn,title,author,category_code,total_copies,demand_score,priority_level</code>)
                   <textarea id="csv-import-text" rows="3" placeholder="978-0262035613,Deep Learning,Ian Goodfellow,CAT-AI,4,95,High-Demand"></textarea>
                 </label>
@@ -348,6 +439,33 @@
             </details>
           </div>
         </div>
+
+        <details style="margin-top:0.5rem;">
+          <summary>Library Zones &amp; Desk Visual Reference</summary>
+          <div class="zone-gallery" style="margin-top:0.85rem;margin-bottom:0;">
+            <div class="zone-card">
+              <img class="zone-img" src="/static/assets/library-desk.jpg" alt="Circulation Desk and Self-Service QR Kiosk" />
+              <div class="zone-body">
+                <div class="zone-title">Front Desk &amp; Returns</div>
+                <p class="zone-desc">Scan student cards or book QR labels at the cyan self-checkout kiosk.</p>
+              </div>
+            </div>
+            <div class="zone-card">
+              <img class="zone-img" src="/static/assets/library-hall.jpg" alt="Quiet Reading Hall" />
+              <div class="zone-body">
+                <div class="zone-title">Main Reading Hall</div>
+                <p class="zone-desc">Glass study rooms and quiet tables mapped to Wings A–E.</p>
+              </div>
+            </div>
+            <div class="zone-card">
+              <img class="zone-img" src="/static/assets/library-stacks.jpg" alt="Technical Textbook Stacks" />
+              <div class="zone-body">
+                <div class="zone-title">Subject Stacks</div>
+                <p class="zone-desc">High-demand CS, math, and AI titles near the reading alcove.</p>
+              </div>
+            </div>
+          </div>
+        </details>
       </section>
 
       <!-- ============================================================= -->
@@ -583,6 +701,6 @@
     </main>
   </div>
 
-  <script src="/static/app.js?v=2.0.0"></script>
+  <script src="/static/app.js?v=4.0.0"></script>
 </body>
 </html>

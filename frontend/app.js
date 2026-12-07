@@ -10,16 +10,16 @@ const state = {
 };
 
 const PALETTE = {
-  aubergine: "#3A0F34",
-  aubergineDeep: "#22061E",
-  silver: "#DDE3E8",
-  silverMuted: "rgba(221, 227, 232, 0.72)",
-  marigold: "#EAAA00",
-  marigoldBright: "#FFD147",
-  emerald: "#34D399",
-  coral: "#FB7185",
-  sky: "#38BDF8",
-  gridLine: "rgba(221, 227, 232, 0.22)",
+  aubergine: "#e0f7fa",
+  aubergineDeep: "#155e75",
+  silver: "#0f2d3a",
+  silverMuted: "#6d8f9c",
+  marigold: "#06b6d4",
+  marigoldBright: "#0e7490",
+  emerald: "#0d9488",
+  coral: "#e11d48",
+  sky: "#0284c7",
+  gridLine: "#cbeaf2",
 };
 
 function esc(v) {
@@ -102,14 +102,85 @@ function setLoginRole(role) {
 }
 
 function applyTheme(themeName) {
-  const isLight = themeName === "light";
-  document.body.classList.toggle("theme-light", isLight);
-  localStorage.setItem("lib_theme", isLight ? "light" : "dark");
+  const isDark = themeName === "dark";
+  document.body.classList.toggle("theme-dark", isDark);
+  localStorage.setItem("lib_theme_v3", isDark ? "dark" : "light");
   const btn = document.getElementById("btn-theme-toggle");
   if (btn) {
-    btn.textContent = isLight ? "Dark Mode" : "Light Mode";
-    btn.setAttribute("aria-pressed", String(isLight));
+    btn.textContent = isDark ? "Light Mode" : "Dark Mode";
+    btn.setAttribute("aria-pressed", String(isDark));
   }
+}
+
+function startIslandClock() {
+  const update = () => {
+    const now = new Date();
+    const dEl = document.getElementById("clock-date");
+    const tEl = document.getElementById("clock-time");
+    const cEl = document.getElementById("island-clock");
+    if (dEl) dEl.textContent = now.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" });
+    if (tEl) tEl.textContent = now.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+    if (cEl) {
+      const pct = Math.max(0, Math.min(100, ((now.getHours() * 60 + now.getMinutes() - 540) * 100) / 420));
+      cEl.style.setProperty("--p", pct.toFixed(1));
+    }
+  };
+  update();
+  setInterval(update, 30000);
+}
+
+function startFallingLeaves() {
+  const canvas = document.getElementById("leaves");
+  if (!canvas || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const tints = ["rgba(6,182,212,.34)", "rgba(14,116,144,.22)", "rgba(34,211,238,.36)", "rgba(56,189,248,.30)"];
+  const resize = () => {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  };
+  resize();
+  window.addEventListener("resize", resize);
+
+  const count = Math.min(24, Math.max(10, Math.round(window.innerWidth / 80)));
+  const leaves = Array.from({ length: count }, () => ({
+    x: Math.random() * canvas.width,
+    y: Math.random() * canvas.height,
+    r: 7 + Math.random() * 8,
+    vy: 0.35 + Math.random() * 0.65,
+    vx: (Math.random() - 0.3) * 0.4,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.018,
+    color: tints[Math.floor(Math.random() * tints.length)],
+  }));
+
+  const tick = () => {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const lf of leaves) {
+      lf.y += lf.vy;
+      lf.x += lf.vx + Math.sin(lf.y * 0.012) * 0.25;
+      lf.rot += lf.vrot;
+      if (lf.y > canvas.height + 24) {
+        lf.y = -20;
+        lf.x = Math.random() * canvas.width;
+      }
+      if (lf.x > canvas.width + 24) lf.x = -20;
+      if (lf.x < -24) lf.x = canvas.width + 20;
+
+      ctx.save();
+      ctx.translate(lf.x, lf.y);
+      ctx.rotate(lf.rot);
+      ctx.fillStyle = lf.color;
+      ctx.beginPath();
+      ctx.moveTo(0, -lf.r);
+      ctx.quadraticCurveTo(lf.r * 0.85, 0, 0, lf.r);
+      ctx.quadraticCurveTo(-lf.r * 0.85, 0, 0, -lf.r);
+      ctx.fill();
+      ctx.restore();
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 function showLogin() {
@@ -126,11 +197,12 @@ function showApp(user) {
   const isStaff = role === "ADMIN" || role === "LIBRARIAN";
 
   document.getElementById("user-badge").textContent = `${user.name} (${role})`;
-  document.getElementById("portal-title").textContent = isStudent
-    ? "Student Library Portal"
-    : isAdmin
-    ? "Admin & Library Control"
-    : "Librarian Control Desk";
+  const av = document.getElementById("user-avatar");
+  if (av) {
+    av.textContent = (user.name || user.username || "U").charAt(0).toUpperCase();
+    av.title = `${user.name} (${role})`;
+  }
+  document.getElementById("portal-title").textContent = "GMU Library";
   document.getElementById("portal-subtitle").textContent = isStudent
     ? "Loans, Renewals, AI Search & Recommendations"
     : isAdmin
@@ -1649,9 +1721,11 @@ function switchTab(tabName) {
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
-  applyTheme(localStorage.getItem("lib_theme") || "dark");
+  applyTheme(localStorage.getItem("lib_theme_v3") || "light");
+  startIslandClock();
+  startFallingLeaves();
   document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
-    const next = document.body.classList.contains("theme-light") ? "dark" : "light";
+    const next = document.body.classList.contains("theme-dark") ? "light" : "dark";
     applyTheme(next);
   });
 
