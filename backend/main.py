@@ -44,6 +44,7 @@ from backend.database import (
 )
 from backend.engines import (
     ai_search_recommender,
+    analytics,
     unit1_logic,
     unit2_combinatorics,
     unit3_relations,
@@ -1069,6 +1070,38 @@ def get_ai_recommendations(
         stages=[{"stage": "1. Content + Collaborative Blend", "detail": f"student_id={target_sid} ({res['strategy']})"}],
         sql_ops=["SELECT * FROM students, books, borrowings, reservations;"],
         request_payload={"student_id": target_sid, "top_k": top_k},
+    )
+    return res
+
+
+@app.get("/api/analytics/overview", tags=["Analytics"])
+def get_analytics_overview(
+    periods: int = Query(default=8, ge=2, le=20),
+    _staff: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    overview = _serialize_overview(db)
+    res = analytics.compute_analytics_overview(
+        students=overview["students"],
+        books=overview["books"],
+        borrowings=overview["borrowings"],
+        reservations=overview["reservations"],
+        forecast_periods=periods,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="GET",
+        path="/api/analytics/overview",
+        module="Analytics & Demand Forecasting",
+        handler="backend.engines.analytics.compute_analytics_overview",
+        start_ts=t0,
+        stages=[
+            {"stage": "1. Aggregations", "detail": f"Ranked {len(overview['books'])} titles & checked overdue trends"},
+            {"stage": "2. Inventory Alerts", "detail": f"Detected {res['summary']['total_alerts']} stock alert(s)"},
+            {"stage": "3. Recurrence Forecast", "detail": f"Projected {periods} periods using Unit 4 solver"},
+        ],
+        sql_ops=["SELECT * FROM students, books, borrowings, reservations;"],
+        request_payload={"periods": periods},
     )
     return res
 
