@@ -10,22 +10,36 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Deque, Dict, List
 
-from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
+from backend.auth import (
+    REVOKED_TOKENS,
+    authenticate_user,
+    create_access_token,
+    get_current_user,
+    get_optional_user,
+    require_roles,
+    serialize_user,
+)
+from backend.config import get_settings
 from backend.database import (
     ApiExecutionLog,
+    AuditLog,
     Book,
     Borrowing,
     Category,
+    EmailNotification,
     Reservation,
     SessionLocal,
     Student,
+    User,
     engine,
     get_db,
+    hash_password,
     init_db,
 )
 from backend.engines import (
@@ -37,22 +51,29 @@ from backend.engines import (
     unit6_optimization,
 )
 from backend.schemas import (
+    AdminRoleUpdateRequest,
+    AdminUserCreateRequest,
     BookCreateRequest,
     CombinatoricsRequest,
+    CsvImportRequest,
+    FinePayRequest,
     GraphRequest,
     LibraryActionRequest,
     LogicEvalRequest,
     LoginRequest,
     OptimizationRequest,
     RecurrenceRequest,
+    RegisterRequest,
     RelationsRequest,
+    RenewActionRequest,
     ReturnActionRequest,
+    ScanActionRequest,
     StudentCreateRequest,
 )
 
+settings = get_settings()
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 TRACE_BUFFER: Deque[Dict[str, Any]] = deque(maxlen=40)
-ACTIVE_SESSIONS: Dict[str, Dict[str, Any]] = {}
 
 
 @asynccontextmanager
@@ -62,9 +83,13 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Intelligent Library Management System (UE25CS2301 PBL)",
-    description="Mathematical Modelling & AI-Based Optimization Prototype with Live Backend Execution Inspector",
-    version="1.0.0",
+    title="Intelligent Library Management System (UE25CS2301)",
+    description=(
+        "Production AI Library Management System with FastAPI, PostgreSQL/SQLite + Alembic, "
+        "JWT RBAC (Admin/Librarian/Student), Hybrid AI Recommendations, Semantic/Fuzzy Search, "
+        "Analytics, QR/CSV/Email Operations, and Discrete Mathematics Insights Lab (Units 1–6)."
+    ),
+    version=settings.app_version,
     lifespan=lifespan,
 )
 
@@ -229,48 +254,206 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
     }
 
 
-@app.post("/api/auth/login")
+@app.get("/health", tags=["System"])
+def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    db.execute(text("SELECT 1"))
+    return {
+        "status": "healthy",
+        "version": settings.app_version,
+        "database_dialect": engine.dialect.name,
+    }
+
+
+@app.post("/api/auth/login", tags=["Auth"])
 def login(req: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
-    uname = req.username.strip()
-    pwd = req.password.strip()
-
-    user_info: Dict[str, Any] | None = None
-    if uname.lower() in {"librarian", "admin"} and pwd == "lib123":
-        user_info = {"username": uname.lower(), "name": "Chief Librarian", "role": "LIBRARIAN"}
-    else:
-        student = db.query(Student).filter(Student.usn.ilike(uname)).first()
-        if student and pwd == "student123":
-            user_info = {
-                "username": student.usn,
-                "name": student.name,
-                "role": "STUDENT",
-                "student_id": student.id,
-            }
-
-    if not user_info:
+    user = authenticate_user(db, req.username, req.password)
+    if not user:
         raise HTTPException(status_code=401, detail="Invalid username or password")
-
-    token = uuid.uuid4().hex
-    ACTIVE_SESSIONS[token] = user_info
-    return {"token": token, "user": user_info}
+    token = create_access_token(user)
+    return {"token": token, "token_type": "bearer", "user": serialize_user(user)}
 
 
-@app.post("/api/auth/logout")
+@app.post("/api/auth/register", tags=["Auth"])
+def register_student(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    uname = req.username.strip().upper()
+    email = req.email.strip().lower()
+    if db.query(User).filter((User.username.ilike(uname)) | (User.email.ilike(email))).first():
+        raise HTTPException(status_code=400, detail="Username or email already registered")
+
+    next_num = db.query(Student).count() + 101
+    card_id = f"LIB-{next_num}"
+    while db.query(Student).filter(Student.card_id == card_id).first():
+        next_num += 1
+        card_id = f"LIB-{next_num}"
+
+    stu = Student(
+        usn=uname,
+        card_id=card_id,
+        name=req.full_name.strip(),
+        email=email,
+        department=req.department.strip(),
+        semester=req.semester,
+        is_eligible=True,
+        has_overdue=False,
+        overdue_days=0,
+        borrow_limit=4,
+        fine_balance=0.0,
+    )
+    db.add(stu)
+    db.flush()
+
+    user = User(
+        username=uname,
+        email=email,
+        full_name=req.full_name.strip(),
+        hashed_password=hash_password(req.password),
+        role="STUDENT",
+        is_active=True,
+        student_id=stu.id,
+    )
+    db.add(user)
+    db.add(
+        AuditLog(
+            actor_username=uname,
+            actor_role="STUDENT",
+            action="USER_REGISTER",
+            entity_type="user",
+            entity_id=uname,
+            details=f"Self-registered student account {uname} ({card_id}).",
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    token = create_access_token(user)
+    return {"token": token, "token_type": "bearer", "user": serialize_user(user)}
+
+
+@app.post("/api/auth/logout", tags=["Auth"])
 def logout(request: Request) -> Dict[str, Any]:
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "").strip()
-    ACTIVE_SESSIONS.pop(token, None)
+    if token:
+        REVOKED_TOKENS.add(token)
     return {"success": True}
 
 
-@app.get("/api/auth/me")
-def get_me(request: Request) -> Dict[str, Any]:
-    auth = request.headers.get("Authorization", "")
-    token = auth.replace("Bearer ", "").strip()
-    user = ACTIVE_SESSIONS.get(token)
-    if not user:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return {"user": user}
+@app.get("/api/auth/me", tags=["Auth"])
+def get_me(current_user: User = Depends(get_current_user)) -> Dict[str, Any]:
+    return {"user": serialize_user(current_user)}
+
+
+@app.get("/api/admin/users", tags=["Admin"])
+def list_users(
+    _admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    users = db.query(User).order_by(User.id).all()
+    return {"users": [serialize_user(u) for u in users]}
+
+
+@app.post("/api/admin/users", tags=["Admin"])
+def admin_create_user(
+    req: AdminUserCreateRequest,
+    admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    uname = req.username.strip()
+    email = req.email.strip().lower()
+    if db.query(User).filter((User.username.ilike(uname)) | (User.email.ilike(email))).first():
+        raise HTTPException(status_code=400, detail="Username or email already exists")
+
+    student_id = None
+    if req.role == "STUDENT":
+        stu = Student(
+            usn=uname.upper(),
+            card_id=f"LIB-{db.query(Student).count() + 101}",
+            name=req.full_name.strip(),
+            email=email,
+            department="CSE",
+            semester=3,
+        )
+        db.add(stu)
+        db.flush()
+        student_id = stu.id
+        uname = uname.upper()
+
+    user = User(
+        username=uname,
+        email=email,
+        full_name=req.full_name.strip(),
+        hashed_password=hash_password(req.password),
+        role=req.role,
+        is_active=True,
+        student_id=student_id,
+    )
+    db.add(user)
+    db.add(
+        AuditLog(
+            actor_username=admin.username,
+            actor_role=admin.role,
+            action="ADMIN_CREATE_USER",
+            entity_type="user",
+            entity_id=uname,
+            details=f"Created user {uname} with role {req.role}.",
+        )
+    )
+    db.commit()
+    db.refresh(user)
+    return {"success": True, "user": serialize_user(user)}
+
+
+@app.patch("/api/admin/users/{user_id}/role", tags=["Admin"])
+def admin_update_role(
+    user_id: int,
+    req: AdminRoleUpdateRequest,
+    admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    old_role = target.role
+    target.role = req.role
+    db.add(
+        AuditLog(
+            actor_username=admin.username,
+            actor_role=admin.role,
+            action="ADMIN_UPDATE_ROLE",
+            entity_type="user",
+            entity_id=str(user_id),
+            details=f"Changed {target.username} role {old_role} -> {req.role}.",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return {"success": True, "user": serialize_user(target)}
+
+
+@app.patch("/api/admin/users/{user_id}/toggle-active", tags=["Admin"])
+def admin_toggle_user_active(
+    user_id: int,
+    admin: User = Depends(require_roles("ADMIN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    target = db.query(User).filter(User.id == user_id).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.id == admin.id:
+        raise HTTPException(status_code=400, detail="Cannot deactivate your own admin account")
+    target.is_active = not target.is_active
+    db.add(
+        AuditLog(
+            actor_username=admin.username,
+            actor_role=admin.role,
+            action="ADMIN_TOGGLE_USER",
+            entity_type="user",
+            entity_id=str(user_id),
+            details=f"Set {target.username} is_active={target.is_active}.",
+        )
+    )
+    db.commit()
+    db.refresh(target)
+    return {"success": True, "user": serialize_user(target)}
 
 
 @app.get("/api/library/overview")

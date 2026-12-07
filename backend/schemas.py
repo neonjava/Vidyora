@@ -11,6 +11,45 @@ class LoginRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=60)
 
 
+class RegisterRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=60)
+    email: str = Field(..., min_length=5, max_length=120)
+    full_name: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=6, max_length=60)
+    department: str = Field(default="CSE", min_length=2, max_length=50)
+    semester: int = Field(default=3, ge=1, le=8)
+
+
+class AdminUserCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=60)
+    email: str = Field(..., min_length=5, max_length=120)
+    full_name: str = Field(..., min_length=2, max_length=100)
+    password: str = Field(..., min_length=6, max_length=60)
+    role: str = Field(default="LIBRARIAN", pattern="^(ADMIN|LIBRARIAN|STUDENT)$")
+
+
+class AdminRoleUpdateRequest(BaseModel):
+    role: str = Field(..., pattern="^(ADMIN|LIBRARIAN|STUDENT)$")
+
+
+class RenewActionRequest(BaseModel):
+    borrowing_id: int = Field(..., ge=1)
+
+
+class FinePayRequest(BaseModel):
+    student_id: int = Field(..., ge=1)
+    amount: Optional[float] = Field(default=None, gt=0)
+
+
+class ScanActionRequest(BaseModel):
+    code: str = Field(..., min_length=2, max_length=120)
+    student_code: Optional[str] = Field(default=None, max_length=120)
+
+
+class CsvImportRequest(BaseModel):
+    csv_text: str = Field(..., min_length=10)
+
+
 class StudentCreateRequest(BaseModel):
     usn: str = Field(..., min_length=3, max_length=20)
     card_id: str = Field(..., min_length=3, max_length=20)
