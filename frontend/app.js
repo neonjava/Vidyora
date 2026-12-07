@@ -74,20 +74,41 @@ async function runSafely(outputId, fn) {
 // =========================================================================
 function setLoginRole(role) {
   const sw = document.getElementById("role-switch");
-  const isStu = role === "student";
-  if (sw) sw.setAttribute("data-role", isStu ? "student" : "librarian");
-  document.getElementById("role-tab-librarian")?.classList.toggle("active", !isStu);
-  document.getElementById("role-tab-student")?.classList.toggle("active", isStu);
+  const normalized = ["admin", "librarian", "student"].includes(role) ? role : "librarian";
+  if (sw) sw.setAttribute("data-role", normalized);
+  document.getElementById("role-tab-admin")?.classList.toggle("active", normalized === "admin");
+  document.getElementById("role-tab-librarian")?.classList.toggle("active", normalized === "librarian");
+  document.getElementById("role-tab-student")?.classList.toggle("active", normalized === "student");
 
   const lbl = document.getElementById("login-id-label");
   const inp = document.getElementById("login-username");
   const hint = document.getElementById("login-role-hint");
-  if (lbl) lbl.textContent = isStu ? "Student USN" : "Librarian Username";
-  if (inp) inp.placeholder = isStu ? "e.g. 4GM24CS001" : "e.g. librarian";
+  if (lbl) {
+    lbl.textContent =
+      normalized === "student" ? "Student USN" : normalized === "admin" ? "Admin Username" : "Librarian Username";
+  }
+  if (inp) {
+    inp.placeholder =
+      normalized === "student" ? "e.g. 4GM24CS001" : normalized === "admin" ? "e.g. admin" : "e.g. librarian";
+  }
   if (hint) {
-    hint.textContent = isStu
-      ? "Sign in with your USN to view loans, fines & reserve books"
-      : "Sign in to manage library operations & mathematical models";
+    hint.textContent =
+      normalized === "student"
+        ? "Sign in with your USN to view loans, renew books & search"
+        : normalized === "admin"
+        ? "Sign in as Admin to manage users, roles, reminders & audit logs"
+        : "Sign in to manage circulation, QR scans, analytics & Insights Lab";
+  }
+}
+
+function applyTheme(themeName) {
+  const isLight = themeName === "light";
+  document.body.classList.toggle("theme-light", isLight);
+  localStorage.setItem("lib_theme", isLight ? "light" : "dark");
+  const btn = document.getElementById("btn-theme-toggle");
+  if (btn) {
+    btn.textContent = isLight ? "Dark Mode" : "Light Mode";
+    btn.setAttribute("aria-pressed", String(isLight));
   }
 }
 
@@ -99,24 +120,37 @@ function showLogin() {
 
 function showApp(user) {
   state.user = user;
-  const isStudent = user.role === "STUDENT";
-  document.getElementById("user-badge").textContent = `${user.name} (${user.role})`;
-  document.getElementById("portal-title").textContent = isStudent ? "Student Library Portal" : "Librarian Control Desk";
-  document.getElementById("portal-subtitle").textContent = isStudent
-    ? "Personal Loans, Reservations & Book Discovery"
-    : "Discrete Structures & AI Optimization";
+  const role = user.role;
+  const isStudent = role === "STUDENT";
+  const isAdmin = role === "ADMIN";
+  const isStaff = role === "ADMIN" || role === "LIBRARIAN";
 
-  document.querySelectorAll(".librarian-only").forEach((el) => el.classList.toggle("hidden", isStudent));
+  document.getElementById("user-badge").textContent = `${user.name} (${role})`;
+  document.getElementById("portal-title").textContent = isStudent
+    ? "Student Library Portal"
+    : isAdmin
+    ? "Admin & Library Control"
+    : "Librarian Control Desk";
+  document.getElementById("portal-subtitle").textContent = isStudent
+    ? "Loans, Renewals, AI Search & Recommendations"
+    : isAdmin
+    ? "RBAC Governance, Audit Logs, Analytics & Circulation"
+    : "Circulation, QR Check-In/Out, Analytics & Insights Lab";
+
+  document.querySelectorAll(".admin-only").forEach((el) => el.classList.toggle("hidden", !isAdmin));
+  document.querySelectorAll(".staff-only").forEach((el) => el.classList.toggle("hidden", !isStaff));
   document.querySelectorAll(".student-only").forEach((el) => el.classList.toggle("hidden", !isStudent));
 
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
-  switchTab(isStudent ? "student-home" : "overview");
+  switchTab(isAdmin ? "admin-console" : isStudent ? "student-home" : "overview");
 }
 
 async function loadRoleHome(user) {
   if (user.role === "STUDENT") {
     await loadStudentDashboard();
+  } else if (user.role === "ADMIN") {
+    await Promise.all([loadAdminConsole(), loadOverview()]);
   } else {
     await loadOverview();
   }
@@ -228,7 +262,7 @@ function renderStudentBooks(books) {
             }
             return `
               <tr>
-                <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
+                <td><strong>${esc(b.title)}</strong>${b.match_reason ? ` <span class="pill pill-info">${esc(b.match_reason)}</span>` : ""}<div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
                 <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
                 <td>${b.available_copies > 0 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>` : `<span class="pill pill-err">Out of stock</span>`}</td>
                 <td>${actBtn}</td>
@@ -267,16 +301,17 @@ function renderStudentDashboard(data) {
 
   document.getElementById("stu-borrowings-table").innerHTML = data.my_borrowings.length
     ? `<table>
-        <thead><tr><th>Book</th><th>Issued</th><th>Due Date</th><th>Status</th></tr></thead>
+        <thead><tr><th>Book</th><th>Due Date</th><th>Renewals</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
           ${data.my_borrowings
             .map(
               (br) => `
             <tr>
               <td><strong>${esc(br.book_title)}</strong></td>
-              <td>${fmtDate(br.issued_at)}</td>
               <td>${fmtDate(br.due_at)}</td>
+              <td>${br.renewals_count ?? 0}/${br.max_renewals ?? 2}</td>
               <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
+              <td>${br.status === "ACTIVE" ? `<button class="btn btn-sm btn-outline" onclick="renewBook(${br.id}, true)">Renew</button>` : "—"}</td>
             </tr>
           `
             )
@@ -305,10 +340,20 @@ function renderStudentDashboard(data) {
       </table>`
     : `<div class="alert muted">No active reservations.</div>`;
 
+  const notifs = data.my_notifications || [];
+  const notifEl = document.getElementById("stu-notifs-table");
+  if (notifEl) {
+    notifEl.innerHTML = notifs.length
+      ? `<table><thead><tr><th>Type</th><th>Subject</th><th>Date</th></tr></thead><tbody>${notifs
+          .map((n) => `<tr><td><span class="pill pill-info">${esc(n.notification_type)}</span></td><td>${esc(n.subject)}</td><td>${fmtDate(n.created_at)}</td></tr>`)
+          .join("")}</tbody></table>`
+      : `<div class="alert muted">No reminders or notices yet.</div>`;
+  }
+
   const bookMap = Object.fromEntries(data.books.map((b) => [b.id, b]));
   document.getElementById("stu-recommendations-table").innerHTML = `
     <table>
-      <thead><tr><th>#</th><th>Title</th><th>Category</th><th>Available</th><th>Action</th></tr></thead>
+      <thead><tr><th>#</th><th>Title</th><th>Why Recommended</th><th>Available</th><th>Action</th></tr></thead>
       <tbody>
         ${data.recommended_books
           .map((rec, idx) => {
@@ -320,7 +365,7 @@ function renderStudentDashboard(data) {
               : bk.available_copies > 0
               ? `<button class="btn btn-sm btn-primary" onclick="studentBorrowOrReserve(${rec.book_id}, true)">Borrow</button>`
               : `<button class="btn btn-sm btn-outline" onclick="studentBorrowOrReserve(${rec.book_id}, false)">Reserve</button>`;
-            return `<tr><td><strong>#${idx + 1}</strong></td><td>${esc(rec.title)}</td><td><span class="pill pill-info">${esc(rec.category_code)}</span></td><td>${rec.available_copies}/${rec.total_copies}</td><td>${act}</td></tr>`;
+            return `<tr><td><strong>#${idx + 1}</strong></td><td><strong>${esc(rec.title)}</strong><div class="small muted">${esc(rec.category_code)}</div></td><td class="small">${esc(rec.reason || "Hybrid AI match")}</td><td>${rec.available_copies}/${rec.total_copies}</td><td>${act}</td></tr>`;
           })
           .join("")}
       </tbody>
@@ -446,7 +491,7 @@ function renderOverview(data) {
 
   document.getElementById("borrowings-table").innerHTML = `
     <table>
-      <thead><tr><th>Student</th><th>Book</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Student</th><th>Book</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
         ${data.borrowings
           .map(
@@ -454,8 +499,12 @@ function renderOverview(data) {
           <tr>
             <td>${esc(br.student_name)}</td>
             <td>${esc(br.book_title)}</td>
+            <td class="small">${new Date(br.due_at).toLocaleDateString()}</td>
             <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
-            <td>${br.status !== "RETURNED" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}</td>
+            <td style="white-space:nowrap;">
+              ${br.status !== "RETURNED" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}
+              ${br.status === "ACTIVE" ? ` <button class="btn btn-sm btn-light" onclick="renewBook(${br.id}, false)">Renew</button>` : ""}
+            </td>
           </tr>
         `
           )
@@ -486,15 +535,14 @@ function renderOverview(data) {
 
   document.getElementById("students-table").innerHTML = `
     <table>
-      <thead><tr><th>USN</th><th>Name</th><th>Dept</th><th>Status</th><th>Loans</th><th>Control</th></tr></thead>
+      <thead><tr><th>USN</th><th>Name</th><th>Status</th><th>Loans</th><th>Fine</th><th>Control</th></tr></thead>
       <tbody>
         ${data.students
           .map(
             (s) => `
           <tr>
             <td><code>${esc(s.usn)}</code></td>
-            <td>${esc(s.name)}</td>
-            <td>${esc(s.department)} (S${s.semester})</td>
+            <td>${esc(s.name)}<div class="muted small">${esc(s.department)} (S${s.semester})</div></td>
             <td>${
               s.has_overdue
                 ? `<span class="pill pill-err">${s.overdue_days}d overdue</span>`
@@ -503,6 +551,7 @@ function renderOverview(data) {
                 : `<span class="pill pill-err">Blocked</span>`
             }</td>
             <td>${s.active_borrowed}/${s.borrow_limit}</td>
+            <td>${s.fine_balance > 0 ? `<span class="pill pill-err">₹${s.fine_balance}</span>` : "₹0"}</td>
             <td><button class="btn btn-sm btn-light" onclick="toggleStudentEligibility(${s.id})">${s.is_eligible ? "Block" : "Unblock"}</button></td>
           </tr>
         `
@@ -552,6 +601,181 @@ window.returnBook = async function (borrowing_id) {
   state.overview = res.overview;
   renderOverview(res.overview);
 };
+
+window.renewBook = async function (borrowing_id, fromStudentPortal = false) {
+  const res = await api("POST", "/api/library/renew", { borrowing_id });
+  if (fromStudentPortal) {
+    const fb = document.getElementById("stu-action-feedback");
+    if (fb) {
+      fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
+      fb.textContent = res.message;
+      fb.classList.remove("hidden");
+    }
+    await loadStudentDashboard();
+  } else {
+    const fb = document.getElementById("circ-feedback");
+    fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
+    fb.textContent = res.message;
+    state.overview = res.overview;
+    renderOverview(res.overview);
+  }
+};
+
+// =========================================================================
+// ADMIN CONSOLE & ANALYTICS DASHBOARD
+// =========================================================================
+async function loadAdminConsole() {
+  const [usersRes, auditRes, notifRes] = await Promise.all([
+    api("GET", "/api/admin/users"),
+    api("GET", "/api/audit-logs?limit=25"),
+    api("GET", "/api/notifications"),
+  ]);
+  const users = usersRes.users || [];
+  const audits = auditRes.audit_logs || [];
+  const notifs = notifRes.notifications || [];
+
+  document.getElementById("admin-kpis").innerHTML = `
+    <div class="stat-card"><div class="stat-label">Total Users</div><div class="stat-value">${users.length}</div></div>
+    <div class="stat-card"><div class="stat-label">Admins</div><div class="stat-value stat-accent">${users.filter((u) => u.role === "ADMIN").length}</div></div>
+    <div class="stat-card"><div class="stat-label">Librarians</div><div class="stat-value">${users.filter((u) => u.role === "LIBRARIAN").length}</div></div>
+    <div class="stat-card"><div class="stat-label">Students</div><div class="stat-value">${users.filter((u) => u.role === "STUDENT").length}</div></div>
+    <div class="stat-card"><div class="stat-label">Audit Events</div><div class="stat-value">${audits.length}</div></div>
+    <div class="stat-card"><div class="stat-label">Reminders Sent</div><div class="stat-value">${notifs.length}</div></div>
+  `;
+
+  document.getElementById("admin-users-table").innerHTML = `
+    <table>
+      <thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>
+        ${users
+          .map(
+            (u) => `
+          <tr>
+            <td><code>${esc(u.username)}</code></td>
+            <td>${esc(u.name)}<div class="small muted">${esc(u.email)}</div></td>
+            <td>
+              <select class="compact-select" onchange="adminChangeRole(${u.id}, this.value)" aria-label="Change role for ${esc(u.username)}">
+                <option value="ADMIN" ${u.role === "ADMIN" ? "selected" : ""}>ADMIN</option>
+                <option value="LIBRARIAN" ${u.role === "LIBRARIAN" ? "selected" : ""}>LIBRARIAN</option>
+                <option value="STUDENT" ${u.role === "STUDENT" ? "selected" : ""}>STUDENT</option>
+              </select>
+            </td>
+            <td>${pill(u.is_active, "Active", "Disabled")}</td>
+            <td><button class="btn btn-sm btn-light" onclick="adminToggleUser(${u.id})">${u.is_active ? "Disable" : "Enable"}</button></td>
+          </tr>
+        `
+          )
+          .join("")}
+      </tbody>
+    </table>
+  `;
+
+  document.getElementById("admin-notifications-table").innerHTML = notifs.length
+    ? `<table><thead><tr><th>Recipient</th><th>Type</th><th>Status</th></tr></thead><tbody>${notifs
+        .slice(0, 12)
+        .map((n) => `<tr><td>${esc(n.recipient_name)}<div class="small muted">${esc(n.recipient_email)}</div></td><td><span class="pill pill-info">${esc(n.notification_type)}</span></td><td><span class="pill pill-ok">${esc(n.status)}</span></td></tr>`)
+        .join("")}</tbody></table>`
+    : `<div class="alert muted">No reminders dispatched yet.</div>`;
+
+  document.getElementById("admin-audit-table").innerHTML = `
+    <table>
+      <thead><tr><th>Actor</th><th>Action</th><th>Entity</th><th>Details</th><th>Time</th></tr></thead>
+      <tbody>${audits
+        .map((a) => `<tr><td><code>${esc(a.actor_username)}</code> <span class="pill pill-info">${esc(a.actor_role)}</span></td><td><strong>${esc(a.action)}</strong></td><td>${esc(a.entity_type)} #${esc(a.entity_id)}</td><td class="small">${esc(a.details)}</td><td class="small">${new Date(a.created_at).toLocaleString()}</td></tr>`)
+        .join("")}</tbody>
+    </table>
+  `;
+}
+
+window.adminChangeRole = async function (userId, role) {
+  const fb = document.getElementById("admin-feedback");
+  try {
+    await api("PATCH", `/api/admin/users/${userId}/role`, { role });
+    fb.className = "alert alert-ok";
+    fb.textContent = `Updated user #${userId} role to ${role}.`;
+    fb.classList.remove("hidden");
+    await loadAdminConsole();
+  } catch (err) {
+    fb.className = "alert alert-err";
+    fb.textContent = err.message;
+    fb.classList.remove("hidden");
+  }
+};
+
+window.adminToggleUser = async function (userId) {
+  const fb = document.getElementById("admin-feedback");
+  try {
+    const res = await api("PATCH", `/api/admin/users/${userId}/toggle-active`, {});
+    fb.className = "alert alert-warn";
+    fb.textContent = `${res.user.username} is now ${res.user.is_active ? "Active" : "Disabled"}.`;
+    fb.classList.remove("hidden");
+    await loadAdminConsole();
+  } catch (err) {
+    fb.className = "alert alert-err";
+    fb.textContent = err.message;
+    fb.classList.remove("hidden");
+  }
+};
+
+async function loadAnalyticsDashboard() {
+  const d = await api("GET", "/api/analytics/overview?periods=8");
+  const s = d.summary;
+  const ot = d.overdue_trends;
+
+  document.getElementById("analytics-output").innerHTML = `
+    <div class="stats-row">
+      <div class="stat-card"><div class="stat-label">Active Loans</div><div class="stat-value">${s.active_loans}</div></div>
+      <div class="stat-card"><div class="stat-label">Overdue Rate</div><div class="stat-value" style="color:${s.overdue_rate_pct > 20 ? PALETTE.coral : PALETTE.emerald}">${s.overdue_rate_pct}%</div></div>
+      <div class="stat-card"><div class="stat-label">Outstanding Fines</div><div class="stat-value stat-accent">₹${s.total_outstanding_fines_inr}</div></div>
+      <div class="stat-card"><div class="stat-label">Inventory Alerts</div><div class="stat-value" style="color:${s.critical_alerts ? PALETTE.coral : PALETTE.marigold}">${s.total_alerts}</div></div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Demand Forecast (Next 8 Periods)</h4>
+        <div class="svg-wrap" id="analytics-forecast-svg"></div>
+        <div class="formula">${esc(d.demand_forecast.demand_closed_form)}</div>
+      </div>
+      <div class="subcard">
+        <h4>Inventory Alerts &amp; Restock Recommendations</h4>
+        <div class="table-box" style="max-height:245px;">
+          ${
+            d.inventory_alerts.length
+              ? `<table><thead><tr><th>Title</th><th>Severity</th><th>Avail</th><th>Action</th></tr></thead><tbody>${d.inventory_alerts
+                  .map((a) => `<tr><td>${esc(a.title)}</td><td><span class="pill ${a.severity === "CRITICAL" ? "pill-err" : "pill-warn"}">${esc(a.severity)}</span></td><td>${a.available_copies}/${a.total_copies}</td><td class="small">+${a.recommended_restock} copies</td></tr>`)
+                  .join("")}</tbody></table>`
+              : `<div class="alert alert-ok">All titles adequately stocked.</div>`
+          }
+        </div>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <div class="subcard">
+        <h4>Popular Titles</h4>
+        <div class="table-box" style="max-height:240px;">
+          <table><thead><tr><th>Title</th><th>Borrows</th><th>Waitlist</th><th>Util %</th></tr></thead>
+            <tbody>${d.popular_titles.map((p) => `<tr><td><strong>${esc(p.title)}</strong></td><td>${p.total_borrowings}</td><td>${p.waiting_reservations}</td><td>${p.utilization_pct}%</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+      <div class="subcard">
+        <h4>Overdue Trends by Department</h4>
+        <div class="table-box" style="max-height:240px;">
+          <table><thead><tr><th>Dept</th><th>Students</th><th>Overdue</th><th>Fines</th></tr></thead>
+            <tbody>${ot.department_breakdown.map((dp) => `<tr><td><strong>${esc(dp.department)}</strong></td><td>${dp.students}</td><td>${dp.overdue_students}</td><td>₹${dp.total_fine_inr}</td></tr>`).join("")}</tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+
+  drawLine(
+    "analytics-forecast-svg",
+    d.demand_forecast.demand_projection.map((r) => ({ x: r.period, y: r.iterative })),
+    PALETTE.marigold
+  );
+}
 
 window.toggleStudentEligibility = async function (student_id) {
   const res = await api("POST", `/api/library/students/${student_id}/toggle-eligibility`, {});
@@ -1404,22 +1628,59 @@ async function loadBackendInspector() {
 // =========================================================================
 // NAVIGATION & INIT
 // =========================================================================
+function switchLabUnit(unitId) {
+  document.querySelectorAll(".lab-pill").forEach((b) => b.classList.toggle("active", b.dataset.lab === unitId));
+  document.querySelectorAll(".lab-section").forEach((sec) => sec.classList.toggle("hidden", sec.id !== `lab-${unitId}`));
+  if (unitId === "u1" && !document.getElementById("u1-output").innerHTML) runSafely("u1-output", runUnit1);
+  if (unitId === "u2" && !document.getElementById("u2-output").innerHTML) runSafely("u2-output", runUnit2);
+  if (unitId === "u3" && !document.getElementById("u3-output").innerHTML) runSafely("u3-output", runUnit3);
+  if (unitId === "u4" && !document.getElementById("u4-output").innerHTML) runSafely("u4-output", runUnit4);
+  if (unitId === "u5" && !document.getElementById("u5-output").innerHTML) runSafely("u5-output", runUnit5);
+  if (unitId === "u6" && !document.getElementById("u6-output").innerHTML) runSafely("u6-output", runUnit6);
+}
+
 function switchTab(tabName) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabName));
   document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabName}`));
-  if (tabName === "unit1" && !document.getElementById("u1-output").innerHTML) runSafely("u1-output", runUnit1);
-  if (tabName === "unit2" && !document.getElementById("u2-output").innerHTML) runSafely("u2-output", runUnit2);
-  if (tabName === "unit3" && !document.getElementById("u3-output").innerHTML) runSafely("u3-output", runUnit3);
-  if (tabName === "unit4" && !document.getElementById("u4-output").innerHTML) runSafely("u4-output", runUnit4);
-  if (tabName === "unit5" && !document.getElementById("u5-output").innerHTML) runSafely("u5-output", runUnit5);
-  if (tabName === "unit6" && !document.getElementById("u6-output").innerHTML) runSafely("u6-output", runUnit6);
+  if (tabName === "admin-console") runSafely("admin-users-table", loadAdminConsole);
+  if (tabName === "analytics") runSafely("analytics-output", loadAnalyticsDashboard);
+  if (tabName === "insights-lab") switchLabUnit(document.querySelector(".lab-pill.active")?.dataset.lab || "u1");
   if (tabName === "backend") runSafely("backend-output", loadBackendInspector);
 }
 
 window.addEventListener("DOMContentLoaded", async () => {
+  applyTheme(localStorage.getItem("lib_theme") || "dark");
+  document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+    const next = document.body.classList.contains("theme-light") ? "dark" : "light";
+    applyTheme(next);
+  });
+
   document.getElementById("login-form").addEventListener("submit", handleLoginSubmit);
+  document.getElementById("role-tab-admin")?.addEventListener("click", () => setLoginRole("admin"));
   document.getElementById("role-tab-librarian")?.addEventListener("click", () => setLoginRole("librarian"));
   document.getElementById("role-tab-student")?.addEventListener("click", () => setLoginRole("student"));
+
+  document.getElementById("register-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const errEl = document.getElementById("reg-error");
+    errEl.classList.add("hidden");
+    try {
+      const res = await api("POST", "/api/auth/register", {
+        username: document.getElementById("reg-usn").value.trim(),
+        full_name: document.getElementById("reg-name").value.trim(),
+        email: document.getElementById("reg-email").value.trim(),
+        department: document.getElementById("reg-dept").value.trim(),
+        password: document.getElementById("reg-pwd").value,
+      });
+      state.token = res.token;
+      localStorage.setItem("lib_token", res.token);
+      showApp(res.user);
+      await loadRoleHome(res.user);
+    } catch (err) {
+      errEl.textContent = err.message;
+      errEl.classList.remove("hidden");
+    }
+  });
 
   const pwdInput = document.getElementById("login-password");
   const pwdBtn = document.getElementById("toggle-pwd");
@@ -1446,6 +1707,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     });
   }
 
+  document.getElementById("fill-admin")?.addEventListener("click", () => {
+    setLoginRole("admin");
+    document.getElementById("login-username").value = "admin";
+    document.getElementById("login-password").value = "admin123";
+  });
   document.getElementById("fill-librarian").addEventListener("click", () => {
     setLoginRole("librarian");
     document.getElementById("login-username").value = "librarian";
@@ -1463,14 +1729,159 @@ window.addEventListener("DOMContentLoaded", async () => {
   });
   document.getElementById("btn-stu-go-browse").addEventListener("click", () => switchTab("student-browse"));
   document.getElementById("btn-stu-go-elig").addEventListener("click", () => switchTab("student-eligibility"));
-  document.getElementById("stu-book-search").addEventListener("input", (e) => {
-    state.stuBookQuery = e.target.value;
+
+  const runStuNlSearch = async () => {
+    const q = document.getElementById("stu-nl-search").value.trim();
+    if (!q) {
+      if (state.studentDash) renderStudentBooks(state.studentDash.books);
+      return;
+    }
+    const res = await api("GET", `/api/ai/search?q=${encodeURIComponent(q)}`);
+    const bookMap = Object.fromEntries((state.studentDash?.books || []).map((b) => [b.id, b]));
+    const merged = res.results.map((r) => ({ ...(bookMap[r.id] || r), match_reason: r.match_reason }));
+    const fb = document.getElementById("stu-browse-feedback");
+    fb.className = "alert alert-ok";
+    fb.textContent = `AI Search found ${merged.length} result(s) for "${q}".`;
+    fb.classList.remove("hidden");
+    state.stuBookQuery = "";
+    renderStudentBooks(merged);
+  };
+  document.getElementById("btn-stu-ai-search")?.addEventListener("click", runStuNlSearch);
+  document.getElementById("stu-nl-search")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      runStuNlSearch();
+    }
+  });
+  document.getElementById("btn-stu-clear-search")?.addEventListener("click", () => {
+    document.getElementById("stu-nl-search").value = "";
+    document.getElementById("stu-browse-feedback")?.classList.add("hidden");
     if (state.studentDash) renderStudentBooks(state.studentDash.books);
   });
+
   document.getElementById("btn-logout").addEventListener("click", handleLogout);
 
   document.querySelectorAll(".nav-btn").forEach((b) => {
     b.addEventListener("click", () => switchTab(b.dataset.tab));
+  });
+  document.querySelectorAll(".lab-pill").forEach((b) => {
+    b.addEventListener("click", () => switchLabUnit(b.dataset.lab));
+  });
+
+  document.getElementById("btn-refresh-analytics")?.addEventListener("click", () => runSafely("analytics-output", loadAnalyticsDashboard));
+
+  document.getElementById("admin-create-user-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("admin-feedback");
+    try {
+      const res = await api("POST", "/api/admin/users", {
+        username: document.getElementById("adm-u-name").value.trim(),
+        email: document.getElementById("adm-u-email").value.trim(),
+        full_name: document.getElementById("adm-u-full").value.trim(),
+        password: document.getElementById("adm-u-pwd").value,
+        role: document.getElementById("adm-u-role").value,
+      });
+      fb.className = "alert alert-ok";
+      fb.textContent = `Created user ${res.user.username} (${res.user.role}).`;
+      fb.classList.remove("hidden");
+      e.target.reset();
+      await loadAdminConsole();
+    } catch (err) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+      fb.classList.remove("hidden");
+    }
+  });
+
+  document.getElementById("btn-send-reminders")?.addEventListener("click", async () => {
+    const fb = document.getElementById("notif-feedback");
+    const res = await api("POST", "/api/notifications/send-reminders", {});
+    fb.className = "alert alert-ok";
+    fb.textContent = `Dispatched ${res.sent_count} overdue / due-soon email reminder(s).`;
+    fb.classList.remove("hidden");
+    await loadAdminConsole();
+  });
+
+  document.getElementById("btn-admin-sweep")?.addEventListener("click", async () => {
+    const fb = document.getElementById("notif-feedback");
+    const res = await api("POST", "/api/library/overdue/sweep", {});
+    fb.className = "alert alert-warn";
+    fb.textContent = `Overdue sweep complete: ${res.total_overdue} overdue (${res.newly_flagged} newly flagged).`;
+    fb.classList.remove("hidden");
+    await loadAdminConsole();
+  });
+
+  document.getElementById("btn-pay-fine")?.addEventListener("click", async () => {
+    const sid = Number(document.getElementById("circ-student").value);
+    const res = await api("POST", "/api/library/fines/pay", { student_id: sid });
+    const fb = document.getElementById("circ-feedback");
+    fb.className = "alert alert-ok";
+    fb.textContent = res.message;
+    state.overview = res.overview;
+    renderOverview(res.overview);
+  });
+
+  document.getElementById("btn-sweep-overdues")?.addEventListener("click", async () => {
+    const res = await api("POST", "/api/library/overdue/sweep", {});
+    const fb = document.getElementById("circ-feedback");
+    fb.className = "alert alert-warn";
+    fb.textContent = `Overdue sweep: ${res.total_overdue} overdue loan(s), ${res.newly_flagged} newly flagged.`;
+    state.overview = res.overview;
+    renderOverview(res.overview);
+  });
+
+  document.getElementById("btn-qr-scan")?.addEventListener("click", async () => {
+    const fb = document.getElementById("circ-feedback");
+    try {
+      const res = await api("POST", "/api/library/scan", {
+        code: document.getElementById("scan-book-code").value.trim(),
+        student_code: document.getElementById("scan-student-code").value.trim() || null,
+      });
+      fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
+      fb.textContent = `[${res.operation}] ${res.message}`;
+      state.overview = res.overview;
+      renderOverview(res.overview);
+    } catch (err) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+    }
+  });
+
+  document.getElementById("btn-qr-preview")?.addEventListener("click", async () => {
+    const bookId = Number(document.getElementById("circ-book").value);
+    const r = await fetch(`/api/library/books/${bookId}/qr`);
+    const svg = await r.text();
+    const bk = state.overview?.books?.find((b) => b.id === bookId);
+    document.getElementById("qr-preview-area").innerHTML = `
+      <div class="qr-preview-box">
+        ${svg}
+        <div class="small"><strong>${esc(bk ? bk.title : "Book #" + bookId)}</strong></div>
+        <code>LIB-BOOK:${bookId}:${esc(bk ? bk.isbn : "")}</code>
+      </div>
+    `;
+  });
+
+  document.getElementById("btn-csv-sample")?.addEventListener("click", () => {
+    document.getElementById("csv-import-text").value =
+      "isbn,title,author,category_code,total_copies,demand_score,priority_level\n" +
+      "978-0262035613,Deep Learning,Ian Goodfellow,CAT-AI,4,95,High-Demand\n" +
+      "978-0131103627,The C Programming Language,Kernighan & Ritchie,CAT-GEN,3,80,Core";
+  });
+
+  document.getElementById("btn-csv-import")?.addEventListener("click", async () => {
+    const fb = document.getElementById("circ-feedback");
+    try {
+      const res = await api("POST", "/api/library/books/import-csv", {
+        csv_text: document.getElementById("csv-import-text").value,
+      });
+      fb.className = "alert alert-ok";
+      fb.textContent = `CSV Import: ${res.imported_count} added, ${res.skipped_count} skipped, ${res.error_count} error(s).`;
+      state.overview = res.overview;
+      renderOverview(res.overview);
+    } catch (err) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+    }
   });
 
   document.getElementById("btn-reset-db").addEventListener("click", async () => {
