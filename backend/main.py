@@ -60,6 +60,12 @@ from backend.services.circulation import (
     return_book_service,
     sweep_overdues_service,
 )
+from backend.services.operations import (
+    dispatch_email_reminders,
+    generate_qr_svg,
+    import_books_from_csv,
+    process_qr_scan,
+)
 from backend.schemas import (
     AdminRoleUpdateRequest,
     AdminUserCreateRequest,
@@ -994,7 +1000,128 @@ def toggle_student_eligibility(student_id: int, db: Session = Depends(get_db)) -
     }
 
 
-@app.post("/api/library/reset")
+@app.get("/api/library/books/{book_id}/qr", tags=["Operations"])
+def get_book_qr(book_id: int, db: Session = Depends(get_db)) -> Response:
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    svg = generate_qr_svg(f"LIB-BOOK:{book.id}:{book.isbn}")
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.get("/api/library/students/{student_id}/qr", tags=["Operations"])
+def get_student_qr(student_id: int, db: Session = Depends(get_db)) -> Response:
+    student = db.query(Student).filter(Student.id == student_id).first()
+    if not student:
+        raise HTTPException(status_code=404, detail="Student not found")
+    svg = generate_qr_svg(f"LIB-STU:{student.id}:{student.usn}")
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.post("/api/library/scan", tags=["Operations"])
+def scan_qr_barcode(
+    req: ScanActionRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = process_qr_scan(db, req.code, req.student_code, actor=current_user)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/scan",
+        module="QR/Barcode Scanner",
+        handler="backend.services.operations.process_qr_scan",
+        start_ts=t0,
+        stages=[{"stage": "1. QR Check-In/Out", "detail": f"{res['operation']}: {res['message']}"}],
+        sql_ops=["SELECT books, students, borrowings;", "INSERT/UPDATE borrowings;"],
+        request_payload=req.model_dump(),
+    )
+    return {**res, "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/books/import-csv", tags=["Operations"])
+def import_books_csv_text(
+    req: CsvImportRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = import_books_from_csv(db, req.csv_text, actor=current_user)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/books/import-csv",
+        module="Bulk CSV Import",
+        handler="backend.services.operations.import_books_from_csv",
+        start_ts=t0,
+        stages=[{"stage": "1. CSV Parse & Insert", "detail": f"Imported {res['imported_count']}, skipped {res['skipped_count']}"}],
+        sql_ops=["INSERT INTO books ...;"],
+        request_payload={"rows_preview": req.csv_text[:120]},
+    )
+    return {**res, "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/books/import-csv-file", tags=["Operations"])
+async def import_books_csv_file(
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    raw_bytes = await file.read()
+    csv_text = raw_bytes.decode("utf-8-sig", errors="replace")
+    res = import_books_from_csv(db, csv_text, actor=current_user)
+    overview = _serialize_overview(db)
+    return {**res, "overview": overview}
+
+
+@app.post("/api/notifications/send-reminders", tags=["Operations"])
+def send_email_reminders(
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = dispatch_email_reminders(db, actor=current_user)
+    trace = _record_trace(
+        method="POST",
+        path="/api/notifications/send-reminders",
+        module="Email Reminders",
+        handler="backend.services.operations.dispatch_email_reminders",
+        start_ts=t0,
+        stages=[{"stage": "1. Reminder Dispatch", "detail": f"Dispatched {res['sent_count']} reminder(s)"}],
+        sql_ops=["INSERT INTO email_notifications ...;"],
+        request_payload={},
+    )
+    return {**res, "_backend_trace": trace}
+
+
+@app.get("/api/notifications", tags=["Operations"])
+def list_notifications(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    q = db.query(EmailNotification).order_by(EmailNotification.id.desc())
+    if current_user.role == "STUDENT":
+        q = q.filter(EmailNotification.recipient_email == current_user.email)
+    rows = q.limit(50).all()
+    return {
+        "notifications": [
+            {
+                "id": r.id,
+                "recipient_email": r.recipient_email,
+                "recipient_name": r.recipient_name,
+                "subject": r.subject,
+                "body": r.body,
+                "notification_type": r.notification_type,
+                "status": r.status,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
+    }
+
+
+@app.post("/api/library/reset", tags=["Admin"])
 def reset_library_data(db: Session = Depends(get_db)) -> Dict[str, Any]:
     t0 = time.perf_counter()
     init_db(force_reseed=True)
