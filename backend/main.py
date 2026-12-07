@@ -50,6 +50,14 @@ from backend.engines import (
     unit5_graphs,
     unit6_optimization,
 )
+from backend.services.circulation import (
+    issue_book_service,
+    pay_fine_service,
+    record_audit,
+    renew_book_service,
+    return_book_service,
+    sweep_overdues_service,
+)
 from backend.schemas import (
     AdminRoleUpdateRequest,
     AdminUserCreateRequest,
@@ -166,12 +174,14 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
             "usn": s.usn,
             "card_id": s.card_id,
             "name": s.name,
+            "email": s.email,
             "department": s.department,
             "semester": s.semester,
             "is_eligible": s.is_eligible,
             "has_overdue": s.has_overdue,
             "overdue_days": s.overdue_days,
             "borrow_limit": s.borrow_limit,
+            "fine_balance": round(float(s.fine_balance or 0.0), 2),
             "active_borrowed": active_counts.get(s.id, 0),
         }
         for s in students
@@ -217,6 +227,10 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
             "due_at": br.due_at.isoformat(),
             "returned_at": br.returned_at.isoformat() if br.returned_at else None,
             "status": br.status,
+            "renewals_count": br.renewals_count,
+            "max_renewals": br.max_renewals,
+            "fine_amount": round(float(br.fine_amount or 0.0), 2),
+            "fine_paid": br.fine_paid,
         }
         for br in borrowings
     ]
@@ -485,200 +499,164 @@ def get_library_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
     return data
 
 
-@app.post("/api/library/issue")
-def issue_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@app.post("/api/library/issue", tags=["Circulation"])
+def issue_book(
+    req: LibraryActionRequest,
+    current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    student = db.query(Student).filter(Student.id == req.student_id).first()
-    book = db.query(Book).filter(Book.id == req.book_id).first()
-    if not student or not book:
-        raise HTTPException(status_code=404, detail="Student or Book not found")
-
-    active_count = (
-        db.query(Borrowing)
-        .filter(Borrowing.student_id == student.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
-        .count()
-    )
-    already_has_book = (
-        db.query(Borrowing)
-        .filter(
-            Borrowing.student_id == student.id,
-            Borrowing.book_id == book.id,
-            Borrowing.status.in_(["ACTIVE", "OVERDUE"]),
-        )
-        .first()
-        is not None
-    )
-    waiting_others = (
-        db.query(Reservation)
-        .filter(
-            Reservation.book_id == book.id,
-            Reservation.status == "WAITING",
-            Reservation.student_id != student.id,
-        )
-        .order_by(Reservation.priority_rank)
-        .all()
-    )
-    own_res = (
-        db.query(Reservation)
-        .filter(
-            Reservation.book_id == book.id,
-            Reservation.student_id == student.id,
-            Reservation.status == "WAITING",
-        )
-        .first()
-    )
-
-    p_val = student.is_eligible and (active_count < student.borrow_limit) and (not already_has_book)
-    q_val = book.available_copies > 0
-    r_val = student.has_overdue
-    # S is True if another student holds a higher-priority waiting reservation
-    s_val = len(waiting_others) > 0 and (own_res is None or waiting_others[0].priority_rank < own_res.priority_rank)
-
-    logic_result = unit1_logic.evaluate_rules(p=p_val, q=q_val, r=r_val, s=s_val, action="ISSUE")
-
-    sql_ops = [
-        f"SELECT * FROM students WHERE id = {student.id};",
-        f"SELECT * FROM books WHERE id = {book.id};",
-        f"SELECT COUNT(*) FROM borrowings WHERE student_id = {student.id} AND status IN ('ACTIVE','OVERDUE');",
-        f"SELECT * FROM reservations WHERE book_id = {book.id} AND status = 'WAITING';",
-    ]
-
-    issued = False
-    message = ""
-    if logic_result["decisions"]["can_issue"]:
-        now = datetime.now(timezone.utc)
-        db.add(
-            Borrowing(
-                student_id=student.id,
-                book_id=book.id,
-                issued_at=now,
-                due_at=now + timedelta(days=14),
-                status="ACTIVE",
-            )
-        )
-        book.available_copies -= 1
-        if own_res is not None:
-            own_res.status = "FULFILLED"
-        db.commit()
-        issued = True
-        message = f"Issued '{book.title}' to {student.name} ({student.usn}) via Unit 1 Modus Ponens verification."
-        sql_ops.extend([
-            f"INSERT INTO borrowings (student_id, book_id, status) VALUES ({student.id}, {book.id}, 'ACTIVE');",
-            f"UPDATE books SET available_copies = {book.available_copies} WHERE id = {book.id};",
-        ])
-    else:
-        reasons = []
-        if already_has_book:
-            reasons.append("student already holds an active copy")
-        if not student.is_eligible:
-            reasons.append("student card is marked ineligible")
-        if active_count >= student.borrow_limit:
-            reasons.append(f"borrow limit reached ({active_count}/{student.borrow_limit})")
-        if r_val:
-            reasons.append(f"student has overdue penalty ({student.overdue_days} days)")
-        if not q_val:
-            reasons.append("0 copies available")
-        if s_val:
-            reasons.append("another student is ahead in reservation queue")
-        message = "Issue denied by Unit 1 Logic Engine: " + "; ".join(reasons) + "."
-
+    if current_user and current_user.role == "STUDENT" and current_user.student_id != req.student_id:
+        raise HTTPException(status_code=403, detail="Students can only borrow books for their own account")
+    res = issue_book_service(db, req.student_id, req.book_id, actor=current_user)
     overview = _serialize_overview(db)
+    ctx = res["context"]
     trace = _record_trace(
         method="POST",
         path="/api/library/issue",
         module="Library Operations + Unit 1 Logic",
-        handler="backend.main.issue_book",
+        handler="backend.services.circulation.issue_book_service",
         start_ts=t0,
         stages=[
-            {"stage": "1. Pydantic Validation", "detail": f"Validated student_id={req.student_id}, book_id={req.book_id}"},
-            {"stage": "2. SQLite State Fetch", "detail": f"Loaded {student.usn} (active={active_count}/{student.borrow_limit}, overdue={r_val}) & '{book.title}' (avail={book.available_copies})"},
-            {"stage": "3. Unit 1 Logic Engine", "detail": f"Evaluated P={p_val}, Q={q_val}, R={r_val}, S={s_val} -> {logic_result['decisions']['final_decision']}"},
-            {"stage": "4. ACID Transaction", "detail": "Committed Borrowing + Inventory decrement" if issued else "Read-only rollback (no mutation)"},
+            {"stage": "1. Validation", "detail": f"student_id={req.student_id}, book_id={req.book_id}"},
+            {"stage": "2. State Fetch", "detail": f"Loaded {ctx['student_usn']} & '{ctx['book_title']}' (avail={ctx['avail']})"},
+            {"stage": "3. Unit 1 Logic Engine", "detail": f"P={ctx['p_val']}, Q={ctx['q_val']}, R={ctx['r_val']}, S={ctx['s_val']}"},
+            {"stage": "4. ACID + Audit", "detail": "Issued loan + recorded AuditLog" if res["success"] else "Denied + recorded AuditLog"},
         ],
-        sql_ops=sql_ops,
+        sql_ops=["SELECT students, books, borrowings, reservations;", "INSERT INTO audit_logs ...;"],
         request_payload=req.model_dump(),
     )
     return {
-        "success": issued,
-        "message": message,
-        "logic_evaluation": logic_result,
+        "success": res["success"],
+        "message": res["message"],
+        "logic_evaluation": res["logic_evaluation"],
         "overview": overview,
         "_backend_trace": trace,
     }
 
 
-@app.post("/api/library/return")
-def return_book(req: ReturnActionRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@app.post("/api/library/return", tags=["Circulation"])
+def return_book(
+    req: ReturnActionRequest,
+    current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    borrowing = db.query(Borrowing).filter(Borrowing.id == req.borrowing_id).first()
-    if not borrowing:
-        raise HTTPException(status_code=404, detail="Borrowing record not found")
-    if borrowing.status == "RETURNED":
-        raise HTTPException(status_code=400, detail="Book already returned")
-
-    student = db.query(Student).filter(Student.id == borrowing.student_id).first()
-    book = db.query(Book).filter(Book.id == borrowing.book_id).first()
-
-    now = datetime.now(timezone.utc)
-    borrowing.status = "RETURNED"
-    borrowing.returned_at = now
-    if book:
-        book.available_copies = min(book.total_copies, book.available_copies + 1)
-
-    db.flush()
-
-    # Check if student still has any other OVERDUE loans
-    remaining_overdue = (
-        db.query(Borrowing)
-        .filter(Borrowing.student_id == borrowing.student_id, Borrowing.status == "OVERDUE")
-        .count()
-    )
-    if student and remaining_overdue == 0:
-        student.has_overdue = False
-        student.overdue_days = 0
-
-    next_res = (
-        db.query(Reservation)
-        .filter(Reservation.book_id == borrowing.book_id, Reservation.status == "WAITING")
-        .order_by(Reservation.priority_rank)
-        .first()
-    )
-    db.commit()
-
-    logic_result = unit1_logic.evaluate_rules(p=True, q=True, r=False, s=bool(next_res), action="RETURN")
+    res = return_book_service(db, req.borrowing_id, actor=current_user)
     overview = _serialize_overview(db)
-
-    res_note = ""
-    if next_res:
-        waiter = db.query(Student).filter(Student.id == next_res.student_id).first()
-        if waiter:
-            res_note = f" Waitlist Rank #1 ({waiter.name}) can now be issued this copy."
-
     trace = _record_trace(
         method="POST",
         path="/api/library/return",
         module="Library Operations + Unit 1 Logic",
-        handler="backend.main.return_book",
+        handler="backend.services.circulation.return_book_service",
         start_ts=t0,
         stages=[
-            {"stage": "1. Pydantic Validation", "detail": f"Validated borrowing_id={req.borrowing_id}"},
-            {"stage": "2. Return Mutation", "detail": f"Marked borrowing #{borrowing.id} RETURNED; book available_copies={book.available_copies if book else '?'}"},
-            {"stage": "3. Overdue & Queue Check", "detail": f"Remaining overdue loans={remaining_overdue}; next reservation={'Yes' if next_res else 'None'}"},
-            {"stage": "4. SQLite Commit", "detail": "Committed return & inventory update"},
+            {"stage": "1. Return Mutation", "detail": f"borrowing_id={req.borrowing_id} -> RETURNED"},
+            {"stage": "2. Fine & Overdue Check", "detail": f"assessed_fine=₹{res['assessed_fine_inr']}"},
+            {"stage": "3. Audit & Commit", "detail": "Updated inventory and recorded AuditLog"},
         ],
-        sql_ops=[
-            f"UPDATE borrowings SET status='RETURNED' WHERE id={borrowing.id};",
-            f"UPDATE books SET available_copies={book.available_copies if book else 0} WHERE id={borrowing.book_id};",
-            f"SELECT COUNT(*) FROM borrowings WHERE student_id={borrowing.student_id} AND status='OVERDUE';",
-        ],
+        sql_ops=[f"UPDATE borrowings SET status='RETURNED' WHERE id={req.borrowing_id};", "INSERT INTO audit_logs ...;"],
         request_payload=req.model_dump(),
     )
     return {
-        "success": True,
-        "message": f"Returned '{book.title if book else 'Book'}'.{res_note}",
-        "logic_evaluation": logic_result,
+        "success": res["success"],
+        "message": res["message"],
+        "assessed_fine_inr": res["assessed_fine_inr"],
+        "logic_evaluation": res["logic_evaluation"],
         "overview": overview,
         "_backend_trace": trace,
+    }
+
+
+@app.post("/api/library/renew", tags=["Circulation"])
+def renew_book(
+    req: RenewActionRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    loan = db.query(Borrowing).filter(Borrowing.id == req.borrowing_id).first()
+    if loan and current_user.role == "STUDENT" and current_user.student_id != loan.student_id:
+        raise HTTPException(status_code=403, detail="Students can only renew their own loans")
+    res = renew_book_service(db, req.borrowing_id, actor=current_user)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/renew",
+        module="Circulation Renewals",
+        handler="backend.services.circulation.renew_book_service",
+        start_ts=t0,
+        stages=[{"stage": "1. Renewal Check & Update", "detail": res["message"]}],
+        sql_ops=[f"UPDATE borrowings SET due_at=..., renewals_count=renewals_count+1 WHERE id={req.borrowing_id};"],
+        request_payload=req.model_dump(),
+    )
+    return {**res, "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/fines/pay", tags=["Circulation"])
+def pay_fine(
+    req: FinePayRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = pay_fine_service(db, req.student_id, req.amount, actor=current_user)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/fines/pay",
+        module="Fines & Settlement",
+        handler="backend.services.circulation.pay_fine_service",
+        start_ts=t0,
+        stages=[{"stage": "1. Fine Settlement", "detail": res["message"]}],
+        sql_ops=[f"UPDATE students SET fine_balance=... WHERE id={req.student_id};"],
+        request_payload=req.model_dump(),
+    )
+    return {**res, "overview": overview, "_backend_trace": trace}
+
+
+@app.post("/api/library/overdue/sweep", tags=["Circulation"])
+def sweep_overdues(
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    res = sweep_overdues_service(db, actor=current_user)
+    overview = _serialize_overview(db)
+    trace = _record_trace(
+        method="POST",
+        path="/api/library/overdue/sweep",
+        module="Overdue Engine",
+        handler="backend.services.circulation.sweep_overdues_service",
+        start_ts=t0,
+        stages=[{"stage": "1. Overdue Sweep", "detail": f"Flagged {res['newly_flagged']}, total {res['total_overdue']}"}],
+        sql_ops=["UPDATE borrowings SET status='OVERDUE', fine_amount=...;"],
+        request_payload={},
+    )
+    return {**res, "overview": overview, "_backend_trace": trace}
+
+
+@app.get("/api/audit-logs", tags=["Audit"])
+def get_audit_logs(
+    limit: int = Query(default=40, ge=1, le=200),
+    _staff: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    rows = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(limit).all()
+    return {
+        "audit_logs": [
+            {
+                "id": r.id,
+                "actor_username": r.actor_username,
+                "actor_role": r.actor_role,
+                "action": r.action,
+                "entity_type": r.entity_type,
+                "entity_id": r.entity_id,
+                "details": r.details,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in rows
+        ]
     }
 
 
@@ -791,10 +769,17 @@ def get_student_dashboard(student_id: int, db: Session = Depends(get_db)) -> Dic
         }
         for bk in overview["books"]
     ]
-    fine_inr = int(student["overdue_days"]) * 10
+    fine_inr = max(float(student.get("fine_balance", 0.0)), float(int(student["overdue_days"]) * 10))
     p_val = bool(student["is_eligible"]) and (student["active_borrowed"] < student["borrow_limit"])
-    r_val = bool(student["has_overdue"])
+    r_val = bool(student["has_overdue"]) or (fine_inr > 0)
     recs = unit6_optimization.rank_book_recommendations(overview["books"], alpha=0.6, beta=0.4)
+    my_notifs = (
+        db.query(EmailNotification)
+        .filter(EmailNotification.recipient_email == (student.get("email") or ""))
+        .order_by(EmailNotification.id.desc())
+        .limit(10)
+        .all()
+    )
 
     trace = _record_trace(
         method="GET",
@@ -827,6 +812,17 @@ def get_student_dashboard(student_id: int, db: Session = Depends(get_db)) -> Dic
         "my_reservations": my_reservations,
         "books": books_enriched,
         "recommended_books": recs[:5],
+        "my_notifications": [
+            {
+                "id": n.id,
+                "subject": n.subject,
+                "body": n.body,
+                "notification_type": n.notification_type,
+                "status": n.status,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in my_notifs
+        ],
         "eligibility_summary": {
             "P_eligible_under_limit": p_val,
             "R_has_overdue": r_val,
