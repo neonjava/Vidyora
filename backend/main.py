@@ -43,6 +43,7 @@ from backend.database import (
     init_db,
 )
 from backend.engines import (
+    ai_search_recommender,
     unit1_logic,
     unit2_combinatorics,
     unit3_relations,
@@ -772,7 +773,16 @@ def get_student_dashboard(student_id: int, db: Session = Depends(get_db)) -> Dic
     fine_inr = max(float(student.get("fine_balance", 0.0)), float(int(student["overdue_days"]) * 10))
     p_val = bool(student["is_eligible"]) and (student["active_borrowed"] < student["borrow_limit"])
     r_val = bool(student["has_overdue"]) or (fine_inr > 0)
-    recs = unit6_optimization.rank_book_recommendations(overview["books"], alpha=0.6, beta=0.4)
+    hybrid_rec = ai_search_recommender.hybrid_recommendations(
+        student_id=student_id,
+        students=overview["students"],
+        books=overview["books"],
+        borrowings=overview["borrowings"],
+        reservations=overview["reservations"],
+        categories=overview["categories"],
+        top_k=5,
+    )
+    recs = hybrid_rec["recommendations"]
     my_notifs = (
         db.query(EmailNotification)
         .filter(EmailNotification.recipient_email == (student.get("email") or ""))
@@ -1002,6 +1012,65 @@ def reset_library_data(db: Session = Depends(get_db)) -> Dict[str, Any]:
         request_payload={},
     )
     return {"success": True, "message": "Library dataset reset to clean initial state.", "overview": overview, "_backend_trace": trace}
+
+
+@app.get("/api/ai/search", tags=["AI & Search"])
+def ai_semantic_search(
+    q: str = Query(..., min_length=1, max_length=150),
+    top_k: int = Query(default=8, ge=1, le=20),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    overview = _serialize_overview(db)
+    res = ai_search_recommender.semantic_fuzzy_search(
+        query=q,
+        books=overview["books"],
+        categories=overview["categories"],
+        top_k=top_k,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="GET",
+        path="/api/ai/search",
+        module="AI Semantic & Fuzzy Search",
+        handler="backend.engines.ai_search_recommender.semantic_fuzzy_search",
+        start_ts=t0,
+        stages=[{"stage": "1. TF-IDF + Fuzzy Match", "detail": f"q='{q}' -> {res['count']} match(es)"}],
+        sql_ops=["SELECT * FROM books, categories;"],
+        request_payload={"q": q, "top_k": top_k},
+    )
+    return res
+
+
+@app.get("/api/ai/recommendations", tags=["AI & Search"])
+def get_ai_recommendations(
+    student_id: int | None = Query(default=None, ge=1),
+    top_k: int = Query(default=6, ge=1, le=20),
+    current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    target_sid = student_id or (current_user.student_id if current_user else None)
+    overview = _serialize_overview(db)
+    res = ai_search_recommender.hybrid_recommendations(
+        student_id=target_sid,
+        students=overview["students"],
+        books=overview["books"],
+        borrowings=overview["borrowings"],
+        reservations=overview["reservations"],
+        categories=overview["categories"],
+        top_k=top_k,
+    )
+    res["_backend_trace"] = _record_trace(
+        method="GET",
+        path="/api/ai/recommendations",
+        module="Hybrid AI Recommender",
+        handler="backend.engines.ai_search_recommender.hybrid_recommendations",
+        start_ts=t0,
+        stages=[{"stage": "1. Content + Collaborative Blend", "detail": f"student_id={target_sid} ({res['strategy']})"}],
+        sql_ops=["SELECT * FROM students, books, borrowings, reservations;"],
+        request_payload={"student_id": target_sid, "top_k": top_k},
+    )
+    return res
 
 
 @app.post("/api/units/1-logic")
