@@ -1,98 +1,76 @@
 # Vidyora, an Intelligent Library (UE25CS2301)
 
-Pick a student, pull a book off the shelf, and follow that one request through the library. Each of the six
-stations applies one course unit to it, using live data, and stamps a finding on the borrow slip.
+Pick a student and a book, then follow that one request through the library. Six stations answer one question
+each, using one course unit.
 
-**Live page (read-only, sample data):** https://neonjava.github.io/Vidyora/
+**Live demo (read-only, sample data):** https://neonjava.github.io/Vidyora/
 
-Press **Show me around** for eight short cards in everyday words, with the working behind **More detail**. The shelf, the floor plan and the loss bowl are 3D
-(drag to turn), and the QR code on the borrow slip opens the same walk on a phone. To rebuild the hosted page, run
-`python scripts/build_pages.py <folder>` and publish that folder on the `gh-pages` branch.
+Press **Show me around** for a short guided tour.
 
-Every station has a **What is the maths doing?** panel (plain words, live numbers, the line of Python, likely
-questions), and the page ends with a one-screen summary.
-
-**QR kit** (`#kit`): print student cards, book tags and room signs. Scan a card, then a book tag, and the phone
-shows that request. Scan a room sign and it shows the shortest path from there to the book.
-
-## Test the full app (team)
-
-[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/neonjava/Vidyora?ref=vidyora-ui)
-
-1. Click the badge, sign in to your own GitHub account and press **Create codespace**.
-2. Wait for the terminal to say Vidyora is starting, then open the **Ports** tab and click the globe next to 8000.
-3. Open **Counter** and sign in with a demo account (below).
-
-Each person gets a separate copy with sample data. Keep the port **private**, and delete the codespace when done.
-
-| Station | Unit | What you can do there |
+| Station | Unit | Question it answers |
 | :--- | :--- | :--- |
-| At the gate | 1 Logic | Flip P, Q, R, S and watch the Karnaugh map and proof change |
-| At the shelf | 2 Counting | See the actual book bags the student could still take |
-| In the card catalogue | 3 Relations | Switch relations; matrix, partitions and Hasse diagrams follow |
-| In the almanac | 4 Recurrence | Forecast the copies on the shelf week by week |
-| On the floor | 5 Graphs | Close a corridor and see which rooms are cut off |
-| At the purchase desk | 6 Optimisation | Compare learning rates on a contour map; spend a budget |
+| At the gate | 1 Logic | Can this student take this book? |
+| At the shelf | 2 Counting | How many sets of books could they still take? |
+| In the card catalogue | 3 Relations and functions | How are students, cards and books connected? |
+| In the almanac | 4 Recurrence | How many copies will be on the shelf in coming weeks? |
+| On the floor | 5 Graph theory | What is the shortest way to the book? |
+| At the purchase desk | 6 Optimisation | How many more copies should we buy? |
 
-The **Counter** page handles data entry, returns, renewals, fines, search, QR, CSV import, reminders and accounts.
-`GET /api/walk/{student_id}/{book_id}` returns the whole walk as JSON (`backend/walk.py`). Weekly return rate,
-book prices and budget are not in the data, so they are stated assumptions and shown as such on the page.
+The app also has:
 
-Built with **FastAPI**, **PostgreSQL / SQLite + Alembic**, **JWT roles (Admin / Librarian / Student)** and a
-plain HTML, CSS and JavaScript front end in a light, low-contrast style.
+- **Counter:** add students and books, issue, return, renew, pay fines, search, and manage accounts.
+- **QR kit:** print student cards, book tags and room signs, then scan them with a phone.
 
-## System Architecture
+Weekly return rate, book prices and budget are assumed values, not real data.
+
+## System architecture
 
 ```mermaid
-flowchart LR
-  UI["The walk + Counter (plain JavaScript)"]
-  API["FastAPI + OpenAPI (/docs) + JWT RBAC"]
-  CIRC["Circulation & Ops (Renewals, Fines, QR, CSV, Email, Audit Log)"]
-  AI["Hybrid AI Recommender & Semantic/Fuzzy Search"]
-  AN["Analytics & Demand Forecasting"]
-  LAB["The walk (Units 1–6 on one request)"]
-  DB[("PostgreSQL (Prod) / SQLite (Dev) + Alembic")]
-
-  UI -->|HTTPS / Bearer JWT| API
-  API --> CIRC
-  API --> AI
-  API --> AN
-  API --> LAB
-  CIRC --> DB
-  AI --> DB
-  AN --> DB
+flowchart TD
+  UI["Browser: the walk, Counter, QR kit"] --> API["FastAPI (backend/main.py)"]
+  API --> WALK["The walk (backend/walk.py)"]
+  API --> SERV["Services: loans, fines, QR, CSV, reminders"]
+  API --> SMART["Search, recommendations, analytics"]
+  WALK --> ENG["Six maths engines, one per unit"]
+  WALK --> SERV
+  SERV -->|issue rule| ENG
+  API --> DB[("SQLite, or PostgreSQL")]
 ```
 
-## Key Features
-- **Authentication & RBAC:** HS256 JWT tokens (`PyJWT` + `bcrypt`), self-registration, and separate role dashboards for **Admin**, **Librarian**, and **Student**.
-- **Full Circulation:** 14-day due dates, online renewals (+7 days, max 2, waitlist-checked), ₹10/day overdue fines, fine settlement, overdue sweeper, reservation queues, and immutable **Audit Log**.
-- **Hybrid AI & Search:** Content-based TF-IDF + User-User Collaborative Filtering recommendations (`GET /api/ai/recommendations`) and typo/synonym-tolerant Natural-Language Search (`GET /api/ai/search`).
-- **Analytics Dashboard:** Live demand forecasting, popular titles, overdue trends by department, and low-stock / out-of-stock inventory alerts (`GET /api/analytics/overview`).
-- **Library Operations:** QR SVG generation (`GET /api/library/books/{id}/qr`), smart QR/Barcode check-in & check-out (`POST /api/library/scan`), SMTP/simulated overdue & due-soon email reminders (`POST /api/notifications/send-reminders`), and bulk CSV book import (`POST /api/library/books/import-csv`).
+The front end is plain HTML, CSS and JavaScript. The walk and the issue desk use the same logic rule, so they
+give the same decision.
 
-## Demo Accounts
-| Role | Username | Password |
-| :--- | :--- | :--- |
-| **Admin** | `admin` | `admin123` |
-| **Librarian** | `librarian` | `lib123` |
-| **Student (Eligible)** | `4GM24CS001` | `student123` |
-| **Student (Overdue)** | `4GM24AI008` | `student123` |
+## Run it
 
-## Running Locally (SQLite Dev)
 ```bash
 pip install -r requirements.txt
 alembic upgrade head
 python run.py
 ```
-Open `http://127.0.0.1:8000` in your browser, or view interactive OpenAPI docs at `http://127.0.0.1:8000/docs`.
 
-## Running with Docker Compose (PostgreSQL Production Stack)
-```bash
-docker compose up --build
-```
-This launches PostgreSQL 16 (`db`), runs `alembic upgrade head`, and starts FastAPI (`web`) on port `8000`.
+Open http://127.0.0.1:8000. API docs are at http://127.0.0.1:8000/docs.
 
-## Running Tests & Coverage (>80% Gate)
+To run it without installing anything:
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/neonjava/Vidyora?ref=vidyora-ui)
+
+Press **Create codespace**, then open port 8000 from the **Ports** tab. Keep the port private.
+
+## Demo accounts
+
+| Role | Username | Password |
+| :--- | :--- | :--- |
+| Admin | `admin` | `admin123` |
+| Librarian | `librarian` | `lib123` |
+| Student (eligible) | `4GM24CS001` | `student123` |
+| Student (overdue) | `4GM24AI008` | `student123` |
+
+## Tests
+
 ```bash
-pytest --cov=backend --cov-report=term-missing --cov-fail-under=80 -v
+pytest --cov=backend --cov-fail-under=80
 ```
+
+## Update the live demo
+
+Run `python scripts/build_pages.py <folder>` and publish that folder on the `gh-pages` branch.
