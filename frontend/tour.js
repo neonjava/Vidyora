@@ -1,78 +1,67 @@
 "use strict";
-/* "Show me around": the maths one step at a time, in one card. Each Next adds one line and lights up the part
-   of the page that line is about. The words of the lessons live in explain.js. */
+/* "Show me around": eight short cards in everyday words, one per station. The full working (from explain.js)
+   stays hidden until someone asks for it. */
 
-const tour = { at: -1 };
+const tour = { at: -1, detail: false };
 
 const click = (sel) => $(sel)?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
 
-/* One entry per station: what to light up (idea, each worked step, code), what to say, and one thing to try. */
+/* One per station: the topic, what it is like for a programmer, the words to say, and the answer right now. */
 const STOPS = [
   {
-    light: ["#s1 .switches", "#s1 .switches", "#s1 .kmap", "#s1 .k.here", "#s1 .kmap"],
-    say: () => `Four true or false facts decide it. Here the answer is: ${VERDICT[walk.data.logic.verdict][0].toLowerCase()}.`,
-    label: "Flip Q and watch", run: () => $("#s1 [data-prop=Q]").click(),
+    topic: "Logic", like: "an if statement", light: "#s1 .switches",
+    say: "A student gets the book only if the card is fine, a copy is there, there is no fine and nobody is waiting.",
+    now: () => walk.data.logic.reasons.length ? `Not now, because ${walk.data.logic.reasons[0]}.` : "All four are fine, so issue the book.",
+    label: "Take the copy away", run: () => $("#s1 [data-prop=Q]").click(),
   },
   {
-    light: ["#s2 .say", "#s2 .say", "#s2 .bags", "#s2 .bags", "#s2 .dominoes"],
-    say: () => `We count the possible bags without listing them all: ${num(walk.data.counting.arrangements_and_selections.combinations.result)} for this student.`,
+    topic: "Counting", like: "counting without a long loop", light: "#s2 .say",
+    say: "We count how many different sets of books this student can still take.",
+    now: () => `${num(walk.data.counting.arrangements_and_selections.combinations.result)} different sets.`,
   },
   {
-    light: ["#s3 .chain", "#s3 .chain", "#s3 table", "#s3 .matrix", "#s3 .ticks"],
-    say: () => "Functions look things up, and relations group and order the data.",
-    label: "Change the relation",
-    run: () => { const el = $("[data-relation]"); el.value = el.value === "senior_or_equal" ? "same_department" : "senior_or_equal"; el.dispatchEvent(new Event("change", { bubbles: true })); },
+    topic: "Relations and functions", like: "a lookup in a dictionary", light: "#s3 .chain",
+    say: "We connect things. The student leads to a card, and the card leads to a department.",
+    now: () => walk.data.relations.this_request.student_chain.join(", then "),
   },
   {
-    light: ["#s4 .weeks", "#s4 .weeks", "#s4 .weeks > div:nth-child(2)", "#s4 .weeks > div:nth-child(3)", "#s4 .weeks"],
-    say: () => `Each week is calculated from the week before, and it settles near ${num(walk.data.recurrence.settles_at)} copies.`,
+    topic: "Recurrence", like: "a loop that uses the last value", light: "#s4 .weeks",
+    say: "We guess next week's copies from this week's copies, then repeat.",
+    now: () => `About ${num(walk.data.recurrence.shelf.table[1].iterative)} copies on the shelf next week.`,
   },
   {
-    light: ["#floor svg", "#floor .room.desk", "#floor svg", "#floor .room.goal", "#floor svg"],
-    say: () => "The building is a graph, so finding the way and finding weak points are graph problems.",
-    label: "Close corridor C to D",
+    topic: "Graph theory", like: "a map app", light: "#floor svg",
+    say: "Rooms are dots and corridors are lines. We find the shortest way to the book.",
+    now: () => `Go ${walk.data.graphs.path_and_distances.shortest_path.join(", then ")}.`,
+    label: "Close a corridor",
     run: () => { walk.closed.has("C-D") ? walk.closed.delete("C-D") : walk.closed.add("C-D"); floorPlan(); },
   },
   {
-    light: ["#bowl", "#descent .contour", "#bowl", "#s6 .budget", "#bowl"],
-    say: () => "The ball rolls downhill to the best order, and the budget line picks the best split of the money.",
-    label: "Try too big a step", run: () => click(`#s6 [data-rate="${walk.rate === 3 ? 1 : 3}"]`),
+    topic: "Optimisation", like: "how AI learns", light: "#bowl",
+    say: "We guess how many copies to buy, check how wrong the guess is, and improve it again and again.",
+    now: () => `With the budget, buy ${Math.floor(walk.data.optimization.lagrange_multipliers.optimal_x)} more of this book.`,
+    label: "Take too big a step", run: () => click(`#s6 [data-rate="${walk.rate === 3 ? 1 : 3}"]`),
   },
 ];
 
-/* Every press of Next, in order. Rebuilt each time because the numbers follow the chosen student and book. */
-function beats() {
-  const list = [{
-    stop: -1, title: "One request, six questions", light: "#students",
-    body: () => html`<p>${theStudent().name} wants <em>${theBook().title}</em>. Each unit of the course answers one question about that request. Press Next to go through them.</p>`,
-  }];
-  STOPS.forEach((stop, i) => {
-    const lesson = LESSONS[i], steps = lesson.steps();
-    const parts = steps.length + 2;
-    for (let part = 0; part < parts; part++) {
-      const last = part === parts - 1;
-      list.push({
-        stop: i, part, parts,
-        title: lesson.ask,
-        light: last ? stop.light.at(-1) : stop.light[part],
-        run: last ? stop.run : null,
-        label: stop.label,
-        body: () => html`
-          <p class="idea"><b>${lesson.maths}.</b> ${lesson.idea}</p>
-          ${part > 0 && html`<ol>${steps.slice(0, Math.min(part, steps.length)).map((s, n) => html`<li class="${!last && n === part - 1 ? "now" : ""}">${s}</li>`)}</ol>`}
-          ${last && html`<pre><code>${lesson.code}</code></pre><p><b>So:</b> ${stop.say()}</p>`}`,
-      });
-    }
-  });
-  list.push({
-    stop: 6, title: "All six together", light: "#recap table",
-    body: () => html`<p>Logic decides, counting lists the choices, relations connect the data, recurrence predicts, graphs find the way, and optimisation decides what to buy.</p>`,
-  });
-  list.push({
-    stop: 7, title: "Try it yourself", light: "#slip .qr",
-    body: () => html`<p>The slip holds all six answers. Scan its code to open this walk on a phone, then pick another student and book: the numbers change.</p>`,
-  });
-  return list;
+/* the eight cards, rebuilt each time because the answers follow the chosen student and book */
+function cards() {
+  const intro = {
+    stop: -1, title: "One student, one book", light: "#students",
+    body: () => html`<p class="big">${theStudent().name} wants <em>${theBook().title}</em>. Our app answers six simple questions about it, using maths.</p>`,
+  };
+  const stations = STOPS.map((stop, i) => ({
+    stop: i, title: stop.topic, light: stop.light, run: stop.run, label: stop.label, lesson: LESSONS[i],
+    body: () => html`
+      <p class="where">Think of it as ${stop.like}</p>
+      <p class="big">${stop.say}</p>
+      <p class="now">${stop.now()}</p>`,
+  }));
+  const end = {
+    stop: 6, title: "That is the whole project", light: "#recap table",
+    body: () => html`<p class="big">Can they take it, what else can they take, how is it connected, will it be there, where is it, and should we buy more.</p>`,
+  };
+  return [intro, ...stations, end];
 }
 
 function light(selector) {
@@ -92,27 +81,31 @@ function restore(stop) {
 }
 
 function showStep(i) {
-  const list = beats(), beat = list[i], before = list[tour.at];
-  if (before && before.stop !== beat?.stop) restore(before.stop);
-  tour.at = beat ? i : -1;
+  const list = cards(), card = list[i], before = list[tour.at];
+  if (before && before.stop !== card?.stop) { restore(before.stop); tour.detail = false; }
+  tour.at = card ? i : -1;
   const el = $("#tour");
-  document.body.classList.toggle("touring", Boolean(beat));
-  el.hidden = !beat;
-  if (!beat) { light(null); return; }
-  const station = beat.stop >= 0 && beat.stop < 6;
-  put(el, html`
-    <div class="steps">${STOPS.map((_, n) => html`<i class="${n <= beat.stop ? "done" : ""}"></i>`)}</div>
-    ${station && html`<p class="where">Station ${beat.stop + 1} of 6, step ${beat.part + 1} of ${beat.parts}</p>`}
-    <h2>${beat.title}</h2>
-    ${beat.body()}
+  document.body.classList.toggle("touring", Boolean(card));
+  el.hidden = !card;
+  if (!card) { light(null); return; }
+  drawCard(card, list.length);
+  light(card.light);
+}
+
+function drawCard(card, total) {
+  const l = card.lesson;
+  put($("#tour"), html`
+    <div class="steps">${STOPS.map((_, n) => html`<i class="${n <= card.stop ? "done" : ""}"></i>`)}</div>
+    <h2>${card.title}</h2>
+    ${card.body()}
+    ${l && tour.detail && html`<div class="detail"><p>${l.idea}</p><ol>${l.steps().map((s) => html`<li>${s}</li>`)}</ol><pre><code>${l.code}</code></pre></div>`}
     <div class="row">
-      <button class="primary" data-tour="next">${i === list.length - 1 ? "Finish" : "Next"}</button>
-      <button data-tour="back" ${i === 0 ? "disabled" : ""}>Back</button>
-      ${beat.run && html`<button data-tour="run">${beat.label}</button>`}
+      <button class="primary" data-tour="next">${tour.at === total - 1 ? "Finish" : "Next"}</button>
+      <button data-tour="back" ${tour.at === 0 ? "disabled" : ""}>Back</button>
+      ${card.run && html`<button data-tour="run">${card.label}</button>`}
+      ${l && html`<button data-tour="detail">${tour.detail ? "Less" : "More detail"}</button>`}
       <button data-tour="end">Close</button>
     </div>`);
-  el.scrollTop = el.scrollHeight;   // the newest line is at the bottom
-  light(beat.light);
 }
 
 document.addEventListener("click", (e) => {
@@ -123,10 +116,11 @@ document.addEventListener("click", (e) => {
   else if (what === "next") showStep(tour.at + 1);
   else if (what === "back") showStep(tour.at - 1);
   else if (what === "end") showStep(-1);
+  else if (what === "detail") { tour.detail = !tour.detail; drawCard(cards()[tour.at], cards().length); }
   else {
-    const beat = beats()[tour.at];
-    beat.run();
-    setTimeout(() => { if (tour.at >= 0) light(beat.light); }, 700);   // the picture was redrawn
+    const card = cards()[tour.at];
+    card.run();
+    setTimeout(() => { if (tour.at >= 0) light(card.light); }, 700);   // the picture was redrawn
   }
 });
 

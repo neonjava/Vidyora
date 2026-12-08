@@ -249,6 +249,9 @@ svg text { fill: var(--soft); font: 12px var(--sans); }
 #tour .steps i { flex: 1; height: 4px; border-radius: 4px; background: var(--rule); }
 #tour .steps i.done { background: var(--blue); }
 #tour .where { margin: 0 0 .2rem; font-size: .82rem; color: var(--soft); }
+#tour .big { font: 400 1.18rem/1.55 var(--serif); }
+#tour .now { background: var(--manila); border-radius: 10px; padding: .6rem .8rem; font-weight: 700; }
+#tour .detail { border-top: 1px solid var(--rule); margin-top: .6rem; }
 #tour .idea { color: var(--soft); }
 #tour ol { margin: .6rem 0; padding-left: 1.2rem; }
 #tour li { margin-bottom: .4rem; border-radius: 8px; padding: .1rem .5rem; }
