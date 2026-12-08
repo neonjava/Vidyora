@@ -40,18 +40,8 @@ def record_audit(
     )
 
 
-def issue_book_service(
-    db: Session,
-    student_id: int,
-    book_id: int,
-    actor: Optional[User] = None,
-) -> Dict[str, Any]:
-    """Issue a book copy enforcing Unit 1 propositional logic & reservation queue priority."""
-    student = db.query(Student).filter(Student.id == student_id).first()
-    book = db.query(Book).filter(Book.id == book_id).first()
-    if not student or not book:
-        raise HTTPException(status_code=404, detail="Student or Book not found")
-
+def issue_facts(db: Session, student: Student, book: Book) -> Dict[str, Any]:
+    """The four propositions (P, Q, R, S) behind every issue decision, read from the live database."""
     active_count = (
         db.query(Borrowing)
         .filter(Borrowing.student_id == student.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
@@ -91,6 +81,33 @@ def issue_book_service(
     q_val = book.available_copies > 0
     r_val = student.has_overdue or (student.fine_balance > 0)
     s_val = len(waiting_others) > 0 and (own_res is None or waiting_others[0].priority_rank < own_res.priority_rank)
+
+    return {
+        "p": p_val,
+        "q": q_val,
+        "r": r_val,
+        "s": s_val,
+        "active_count": active_count,
+        "already_has_book": already_has_book,
+        "own_reservation": own_res,
+    }
+
+
+def issue_book_service(
+    db: Session,
+    student_id: int,
+    book_id: int,
+    actor: Optional[User] = None,
+) -> Dict[str, Any]:
+    """Issue a book copy enforcing Unit 1 propositional logic & reservation queue priority."""
+    student = db.query(Student).filter(Student.id == student_id).first()
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not student or not book:
+        raise HTTPException(status_code=404, detail="Student or Book not found")
+
+    facts = issue_facts(db, student, book)
+    active_count, already_has_book, own_res = facts["active_count"], facts["already_has_book"], facts["own_reservation"]
+    p_val, q_val, r_val, s_val = facts["p"], facts["q"], facts["r"], facts["s"]
 
     logic_result = unit1_logic.evaluate_rules(p=p_val, q=q_val, r=r_val, s=s_val, action="ISSUE")
 

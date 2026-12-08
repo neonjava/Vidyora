@@ -1,17 +1,40 @@
-# Intelligent Library Management System (UE25CS2301)
+# Vidyora, an Intelligent Library (UE25CS2301)
 
-Production-grade AI Library Management System built with **FastAPI**, **PostgreSQL / SQLite + Alembic**, **JWT Role-Based Access Control (Admin / Librarian / Student)**, **Hybrid AI Recommendations**, **Semantic & Fuzzy Search**, **Analytics & Demand Forecasting**, **QR/Barcode Check-In/Out**, **Email Reminders**, **Bulk CSV Import**, and an **Accessible Glassmorphism UI** (Deep Aubergine `#3A0F34`, Ice Silver `#DDE3E8`, Marigold `#EAAA00` with Dark & Light modes).
+Pick a student, pull a book off the shelf, and follow that one request through the library. Each of the six
+stations applies one course unit to it, using live data, and stamps a finding on the borrow slip.
+
+**Live page (read-only, sample data):** https://neonjava.github.io/Vidyora/
+
+Press **Show me around** for a guided demo with talking points. The shelf, the floor plan and the loss bowl are 3D
+(drag to turn), and the QR code on the borrow slip opens the same walk on a phone. To rebuild the hosted page, run
+`python scripts/build_pages.py <folder>` and publish that folder on the `gh-pages` branch.
+
+| Station | Unit | What you can do there |
+| :--- | :--- | :--- |
+| At the gate | 1 Logic | Flip P, Q, R, S and watch the Karnaugh map and proof change |
+| At the shelf | 2 Counting | See the actual book bags the student could still take |
+| In the card catalogue | 3 Relations | Switch relations; matrix, partitions and Hasse diagrams follow |
+| In the almanac | 4 Recurrence | Forecast the copies on the shelf week by week |
+| On the floor | 5 Graphs | Close a corridor and see which rooms are cut off |
+| At the purchase desk | 6 Optimisation | Compare learning rates on a contour map; spend a budget |
+
+The **Counter** page handles data entry, returns, renewals, fines, search, QR, CSV import, reminders and accounts.
+`GET /api/walk/{student_id}/{book_id}` returns the whole walk as JSON (`backend/walk.py`). Weekly return rate,
+book prices and budget are not in the data, so they are stated assumptions and shown as such on the page.
+
+Built with **FastAPI**, **PostgreSQL / SQLite + Alembic**, **JWT roles (Admin / Librarian / Student)** and a
+plain HTML, CSS and JavaScript front end in a light, low-contrast style.
 
 ## System Architecture
 
 ```mermaid
 flowchart LR
-  UI["Glassmorphism SPA (Admin / Librarian / Student + Dark/Light Mode)"]
+  UI["The walk + Counter (plain JavaScript)"]
   API["FastAPI + OpenAPI (/docs) + JWT RBAC"]
   CIRC["Circulation & Ops (Renewals, Fines, QR, CSV, Email, Audit Log)"]
   AI["Hybrid AI Recommender & Semantic/Fuzzy Search"]
   AN["Analytics & Demand Forecasting"]
-  LAB["Insights Lab (Discrete Math Units 1–6)"]
+  LAB["The walk (Units 1–6 on one request)"]
   DB[("PostgreSQL (Prod) / SQLite (Dev) + Alembic")]
 
   UI -->|HTTPS / Bearer JWT| API
@@ -30,8 +53,6 @@ flowchart LR
 - **Hybrid AI & Search:** Content-based TF-IDF + User-User Collaborative Filtering recommendations (`GET /api/ai/recommendations`) and typo/synonym-tolerant Natural-Language Search (`GET /api/ai/search`).
 - **Analytics Dashboard:** Live demand forecasting, popular titles, overdue trends by department, and low-stock / out-of-stock inventory alerts (`GET /api/analytics/overview`).
 - **Library Operations:** QR SVG generation (`GET /api/library/books/{id}/qr`), smart QR/Barcode check-in & check-out (`POST /api/library/scan`), SMTP/simulated overdue & due-soon email reminders (`POST /api/notifications/send-reminders`), and bulk CSV book import (`POST /api/library/books/import-csv`).
-- **Insights Lab (Units 1–6):** Propositional Logic & Inference, Combinatorics & Induction, Relations/Matrices/Hasse Diagrams, Recurrence Relations, Graph Theory & Huffman Codes, and Gradient/Hessian/Lagrange Optimization explaining live system decisions.
-- **UI & Accessibility:** Responsive Glassmorphism design in Deep Aubergine (`#3A0F34`), Ice Silver (`#DDE3E8`), and Marigold (`#EAAA00`) with Dark/Light theme toggle, skip link, ARIA attributes, and keyboard focus rings.
 
 ## Demo Accounts
 | Role | Username | Password |
