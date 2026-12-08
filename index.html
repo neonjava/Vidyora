@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vidyora, an Intelligent Library</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='5' y='6' width='6' height='21' rx='1.5' fill='%237d9bbd'/%3E%3Crect x='13' y='3' width='6' height='24' rx='1.5' fill='%2386ab94'/%3E%3Crect x='21' y='9' width='6' height='18' rx='1.5' fill='%23c4a56a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Karla:wght@400;500;700&family=Literata:opsz,wght@7..72,400;7..72,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="static/styles.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#walk">Vidyora</a>
+  <nav>
+    <a href="#walk" data-view="walk">The walk</a>
+    <a href="#counter" data-view="counter">Counter</a>
+  </nav>
+</header>
+
+<main id="view-walk">
+  <section class="pick">
+    <h1>Who wants which book?</h1>
+    <p class="lede">Choose a student, then pull a book off the shelf. The request walks through the library and collects a result at each of six stations.</p>
+    <button class="primary tour-start" data-tour="start">Show me around</button>
+    <div id="students" class="students" role="radiogroup" aria-label="Student"></div>
+    <div id="shelf" class="shelf" role="radiogroup" aria-label="Book"></div>
+  </section>
+
+  <div class="walk">
+    <aside id="slip" class="slip" aria-live="polite"></aside>
+    <div class="stations">
+      <section class="station" id="s1" data-n="1"></section>
+      <section class="station" id="s2" data-n="2"></section>
+      <section class="station" id="s3" data-n="3"></section>
+      <section class="station" id="s4" data-n="4"></section>
+      <section class="station" id="s5" data-n="5"></section>
+      <section class="station" id="s6" data-n="6"></section>
+    </div>
+  </div>
+</main>
+
+<main id="view-counter" hidden></main>
+
+<footer>Vidyora, an Intelligent Library. Discrete Structures for Computing (UE25CS2301), GM University.</footer>
+<div id="tour" role="dialog" aria-label="Guided demo" hidden></div>
+<div id="toast" role="status" hidden></div>
+
+<script>window.VIDYORA_HOSTED = true;</script>
+<script src="static/core.js"></script>
+<script src="static/walk.js"></script>
+<script src="static/scene.js"></script>
+<script src="static/tour.js"></script>
+<script src="static/counter.js"></script>
+</body>
+</html>
