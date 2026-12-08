@@ -68,7 +68,7 @@ document.addEventListener("click", (e) => {
   const t = e.target.closest("[data-tour]");
   if (!t || !walk.data) return;
   const what = t.dataset.tour;
-  if (what === "start") showStep(0);
+  if (what === "start") { walk.from = null; $("#scanned").hidden = true; floorPlan(); showStep(0); }
   else if (what === "next") showStep(tour.at + 1);
   else if (what === "back") showStep(tour.at - 1);
   else if (what === "end") showStep(-1);

@@ -17,6 +17,7 @@ const store = { token: localStorage.getItem("vidyora.token"), user: JSON.parse(l
 /* The hosted page (GitHub Pages) has no Python behind it: it reads answers exported from the real backend. */
 const HOSTED = Boolean(window.VIDYORA_HOSTED);
 const qrSrc = (student, book) => HOSTED ? `data/qr/${student}-${book}.svg` : `/api/walk/${student}/${book}/qr`;
+const kitSrc = (kind, id) => HOSTED ? `data/qr/${kind}-${id}.svg` : `/api/kit/${kind}/${id}/qr`;
 const cache = {};
 const file = (name) => cache[name] ||= fetch(name).then((r) => { if (!r.ok) throw new Error("That result is not in the hosted copy."); return r.json(); });
 

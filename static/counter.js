@@ -165,15 +165,20 @@ $("#view-counter").addEventListener("change", async (e) => {
 /* ---------- which view ---------- */
 
 function route() {
-  const [name, student, book] = location.hash.slice(1).split("/");
-  const view = name === "counter" ? "counter" : "walk";
-  // a scanned QR code arrives as #walk/<student>/<book>
-  if (Number(student) && Number(book)) { walk.student = Number(student); walk.book = Number(book); }
-  $("#view-walk").hidden = view !== "walk";
-  $("#view-counter").hidden = view !== "counter";
+  const [name, first, second] = location.hash.slice(1).split("/");
+  const view = name === "counter" || name === "kit" ? name : "walk";
+  // QR codes: #walk/<student>/<book>, #card/<student>, #tag/<book>, #room/<id>
+  const scan = ["card", "tag", "room"].includes(name) ? { kind: name, id: first } : null;
+  if (name === "walk" && Number(first) && Number(second)) { remember("student", Number(first)); remember("book", Number(second)); }
+  if (name === "card" && Number(first)) remember("student", Number(first));
+  if (name === "tag" && Number(first)) remember("book", Number(first));
+  walk.from = name === "room" ? first : null;
+  $("#scanned").hidden = true;
+  for (const v of ["walk", "counter", "kit"]) $(`#view-${v}`).hidden = view !== v;
   $$("[data-view]").forEach((a) => a.toggleAttribute("aria-current", a.dataset.view === view));
   window.scrollTo(0, 0);
-  (view === "walk" ? loadWalk() : renderCounter()).catch(fail);
+  const show = { walk: () => loadWalk().then(() => scan && showScan(scan)), counter: renderCounter, kit: renderKit };
+  show[view]().catch(fail);
 }
 
 window.addEventListener("hashchange", route);

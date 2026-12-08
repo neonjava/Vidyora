@@ -43,7 +43,8 @@ function roomLabel(node) {
 }
 
 function floorPlan() {
-  const g = walk.data.graphs, net = g.undirected_network, { source, target } = g.path_and_distances;
+  const g = walk.data.graphs, net = g.undirected_network, { target } = g.path_and_distances;
+  const source = walk.from || g.path_and_distances.source;
   const open = net.edges.filter(([a, b]) => !walk.closed.has(key(a, b)));
   const parent = reach(net.nodes, open, source);
   const route = [];
@@ -58,7 +59,8 @@ function floorPlan() {
     <svg class="floor" viewBox="0 0 760 380" role="group" aria-label="3D floor plan of the library"><g id="scene"></g><g class="walker" id="walker" hidden><ellipse rx="11" ry="5"/><circle r="9"/></g></svg>
     <p class="note">Drag to turn the building. Click a corridor to close it. ${lost.length ? `Cut off now: ${lost.map((n) => roomLabel(n)).join(", ")}.` : "Every room can still be reached."}
       Ringed rooms are cut-points; dotted corridors are bridges.</p>
-    ${walk.closed.size > 0 && html`<button data-act="reopen">Open all corridors</button>`}`);
+    ${walk.closed.size > 0 && html`<button data-act="reopen">Open all corridors</button>`}
+    ${walk.from && html`<button data-act="desk">Start from the desk again</button>`}`);
   turnable($("#floor svg"), "floorTurn", drawFloor);
   drawFloor();
 }
@@ -67,6 +69,7 @@ function drawFloor() {
   const scene = $("#scene");
   if (!scene) return;
   const g = walk.data.graphs, net = g.undirected_network, { source, target } = g.path_and_distances;
+  const start = walk.from || source;
   const turn = view.floorTurn, tilt = 0.62;
   const ground = Object.fromEntries(net.nodes.map((n) => [n.id, { x: (n.x - 365) * 1.12, z: (n.y - 165) * 1.3 }]));
   view.rooms = Object.fromEntries(Object.entries(ground).map(([id, p]) => [id, project(p.x, p.z, 4, turn, tilt)]));
@@ -81,7 +84,7 @@ function drawFloor() {
 
   // rooms are eight sided pillars, drawn far to near
   const rooms = [...net.nodes].sort((a, b) => view.rooms[a.id].depth - view.rooms[b.id].depth).map((n) => {
-    const c = ground[n.id], tall = n.id === source ? 38 : n.id === target ? 52 : 28, radius = 27;
+    const c = ground[n.id], tall = n.id === start ? 38 : n.id === target ? 52 : 28, radius = 27;
     const corners = Array.from({ length: 8 }, (_, i) => {
       const t = (i / 8) * 2 * Math.PI;
       const x = c.x + radius * Math.cos(t), z = c.z + radius * Math.sin(t);
@@ -91,7 +94,7 @@ function drawFloor() {
       .sort((p, q) => (p[0].low.depth + p[1].low.depth) - (q[0].low.depth + q[1].low.depth))
       .map(([a, b]) => html`<polygon class="side" points="${at(a.low)} ${at(b.low)} ${at(b.high)} ${at(a.high)}"/>`);
     const top = project(c.x, c.z, tall, turn, tilt), foot = view.rooms[n.id];
-    const state = [n.id === source && "desk", n.id === target && "goal", !(n.id in view.reached) && "lost"].filter(Boolean).join(" ");
+    const state = [n.id === start && "desk", n.id === target && "goal", !(n.id in view.reached) && "lost"].filter(Boolean).join(" ");
     return html`<g class="room ${state}">${sides}<polygon class="top" points="${corners.map((p) => at(p.high)).join(" ")}"/>
       ${g.biconnectivity.cut_points.includes(n.id) && html`<ellipse class="halo" cx="${top.x + 380}" cy="${top.y + 190}" rx="19" ry="12"/>`}
       <text class="id" x="${top.x + 380}" y="${top.y + 195}">${n.id}</text>
