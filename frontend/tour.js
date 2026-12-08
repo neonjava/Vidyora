@@ -40,6 +40,10 @@ const STEPS = [
     label: "Try the unstable rate", run: () => click(`#s6 [data-rate="${walk.rate === 3 ? 1 : 3}"]`),
   },
   {
+    go: "#recap", title: "What the maths is doing",
+    say: () => "Six librarian questions, one unit each. Every station also has a panel with the numbers worked step by step and the line of Python behind it.",
+  },
+  {
     go: "#slip", title: "Hand it over",
     say: () => "The slip sums up all six answers. Scan its QR code to open this same walk on your phone. Now choose any other student and book: every number changes.",
   },

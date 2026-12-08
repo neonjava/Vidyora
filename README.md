@@ -9,6 +9,9 @@ Press **Show me around** for a guided demo with talking points. The shelf, the f
 (drag to turn), and the QR code on the borrow slip opens the same walk on a phone. To rebuild the hosted page, run
 `python scripts/build_pages.py <folder>` and publish that folder on the `gh-pages` branch.
 
+Every station has a **What is the maths doing?** panel (plain words, live numbers, the line of Python, likely
+questions), and the page ends with a one-screen summary.
+
 **QR kit** (`#kit`): print student cards, book tags and room signs. Scan a card, then a book tag, and the phone
 shows that request. Scan a room sign and it shows the shortest path from there to the book.
 
