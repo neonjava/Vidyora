@@ -5,7 +5,7 @@ stations applies one course unit to it, using live data, and stamps a finding on
 
 **Live page (read-only, sample data):** https://neonjava.github.io/Vidyora/
 
-Press **Show me around** for a guided demo with talking points. The shelf, the floor plan and the loss bowl are 3D
+Press **Show me around** to go through the maths one step at a time, in a single card. The shelf, the floor plan and the loss bowl are 3D
 (drag to turn), and the QR code on the borrow slip opens the same walk on a phone. To rebuild the hosted page, run
 `python scripts/build_pages.py <folder>` and publish that folder on the `gh-pages` branch.
 
