@@ -23,7 +23,10 @@ async function renderCounter() {
   const root = $("#view-counter");
   if (HOSTED) {
     put(root, html`<h1>The counter</h1><p class="lede">Data entry, returns, fines and accounts need the Python server, which this hosted page does not have.</p>
-      <p>Run it on a laptop with <code>pip install -r requirements.txt</code> and <code>python run.py</code>, then open the counter there.</p>`);
+      <h2>Test everything</h2>
+      <p><a href="https://codespaces.new/neonjava/Vidyora?ref=vidyora-ui">Start your own copy in GitHub Codespaces</a>. It needs a free GitHub account, takes a few minutes the first time, and is yours alone.</p>
+      <p>When it is ready, open the <b>Ports</b> tab and click the globe next to port 8000. Sign in here as <code>admin</code> / <code>admin123</code> or <code>librarian</code> / <code>lib123</code>.</p>
+      <p class="note">These are throwaway demo accounts with sample data. Delete the codespace when you finish.</p>`);
     return;
   }
   const lib = await api("/api/library/overview");

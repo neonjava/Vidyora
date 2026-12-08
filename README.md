@@ -15,6 +15,16 @@ questions), and the page ends with a one-screen summary.
 **QR kit** (`#kit`): print student cards, book tags and room signs. Scan a card, then a book tag, and the phone
 shows that request. Scan a room sign and it shows the shortest path from there to the book.
 
+## Test the full app (team)
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/neonjava/Vidyora?ref=vidyora-ui)
+
+1. Click the badge, sign in to your own GitHub account and press **Create codespace**.
+2. Wait for the terminal to say Vidyora is starting, then open the **Ports** tab and click the globe next to 8000.
+3. Open **Counter** and sign in with a demo account (below).
+
+Each person gets a separate copy with sample data. Keep the port **private**, and delete the codespace when done.
+
 | Station | Unit | What you can do there |
 | :--- | :--- | :--- |
 | At the gate | 1 Logic | Flip P, Q, R, S and watch the Karnaugh map and proof change |
