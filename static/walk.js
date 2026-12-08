@@ -38,7 +38,7 @@ async function runWalk() {
   walk.data = data;
   walk.closed.clear();
   renderSlip();
-  [renderGate, renderShelf, renderCatalogue, renderAlmanac, renderFloor, renderPurchase].forEach((draw) => draw());
+  [renderGate, renderShelf, renderCatalogue, renderAlmanac, renderFloor, renderPurchase, renderRecap].forEach((draw) => draw());
 }
 
 /* ---------- choosing ---------- */
@@ -113,7 +113,7 @@ async function act(kind) {
   await loadWalk();
 }
 
-const heading = (n, title, unit) => html`<header><span class="n">${n}</span><div><h2>${title}</h2><p>Unit ${n}: ${unit}</p></div></header>`;
+const heading = (n, title, unit) => html`<header><span class="n">${n}</span><div><h2>${title}</h2><p>Unit ${n}: ${unit}</p></div></header>${explain(n)}`;
 
 /* ---------- 1. logic ---------- */
 

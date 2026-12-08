@@ -25,7 +25,10 @@
   <section class="pick">
     <h1>Who wants which book?</h1>
     <p class="lede">Choose a student, then pull a book off the shelf. The request walks through the library and collects a result at each of six stations.</p>
-    <button class="primary tour-start" data-tour="start">Show me around</button>
+    <div class="starts">
+      <button class="primary tour-start" data-tour="start">Show me around</button>
+      <button class="tour-start" data-explain data-label="Explain the maths">Explain the maths</button>
+    </div>
     <div id="students" class="students" role="radiogroup" aria-label="Student"></div>
     <div id="shelf" class="shelf" role="radiogroup" aria-label="Book"></div>
   </section>
@@ -39,6 +42,7 @@
       <section class="station" id="s4" data-n="4"></section>
       <section class="station" id="s5" data-n="5"></section>
       <section class="station" id="s6" data-n="6"></section>
+      <section class="station" id="recap"></section>
     </div>
   </div>
 </main>
@@ -53,6 +57,7 @@
 <script>window.VIDYORA_HOSTED = true;</script>
 <script src="static/core.js"></script>
 <script src="static/walk.js"></script>
+<script src="static/explain.js"></script>
 <script src="static/scene.js"></script>
 <script src="static/tour.js"></script>
 <script src="static/kit.js"></script>
