@@ -242,4 +242,13 @@ def build_router(snapshot: Callable[[Session], Dict[str, Any]]) -> APIRouter:
     def walk_qr(student_id: int, book_id: int) -> Response:
         return Response(generate_qr_svg(f"{PUBLIC_URL}#walk/{student_id}/{book_id}"), media_type="image/svg+xml")
 
+    @router.get("/api/kit/{kind}/{ident}/qr")
+    def kit_qr(kind: str, ident: str) -> Response:
+        """QR for the printed demo kit: a student card, a book tag or a room sign."""
+        rooms = {node["id"] for node in unit5_graphs.DEFAULT_NODES}
+        valid = (kind in {"card", "tag"} and ident.isdigit()) or (kind == "room" and ident in rooms)
+        if not valid:
+            raise HTTPException(status_code=404, detail="Unknown card, tag or room")
+        return Response(generate_qr_svg(f"{PUBLIC_URL}#{kind}/{ident}"), media_type="image/svg+xml")
+
     return router

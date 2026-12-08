@@ -16,10 +16,12 @@
   <nav>
     <a href="#walk" data-view="walk">The walk</a>
     <a href="#counter" data-view="counter">Counter</a>
+    <a href="#kit" data-view="kit">QR kit</a>
   </nav>
 </header>
 
 <main id="view-walk">
+  <div id="scanned" aria-live="polite" hidden></div>
   <section class="pick">
     <h1>Who wants which book?</h1>
     <p class="lede">Choose a student, then pull a book off the shelf. The request walks through the library and collects a result at each of six stations.</p>
@@ -42,6 +44,7 @@
 </main>
 
 <main id="view-counter" hidden></main>
+<main id="view-kit" hidden></main>
 
 <footer>Vidyora, an Intelligent Library. Discrete Structures for Computing (UE25CS2301), GM University.</footer>
 <div id="tour" role="dialog" aria-label="Guided demo" hidden></div>
@@ -51,6 +54,7 @@
 <script src="/static/walk.js"></script>
 <script src="/static/scene.js"></script>
 <script src="/static/tour.js"></script>
+<script src="/static/kit.js"></script>
 <script src="/static/counter.js"></script>
 </body>
 </html>

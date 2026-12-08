@@ -54,6 +54,15 @@ def test_walk_qr_is_an_svg():
         assert "<path" in res.text
 
 
+def test_kit_qr_codes():
+    with TestClient(app) as client:
+        for path in ("card/1", "tag/8", "room/H"):
+            res = client.get(f"/api/kit/{path}/qr")
+            assert res.status_code == 200 and "<path" in res.text
+        for path in ("room/Z", "card/abc", "other/1"):
+            assert client.get(f"/api/kit/{path}/qr").status_code == 404
+
+
 def test_walk_unknown_ids_and_bad_relation():
     with TestClient(app) as client:
         assert client.get("/api/walk/999/1").status_code == 404

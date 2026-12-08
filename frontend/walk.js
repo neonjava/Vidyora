@@ -9,6 +9,7 @@ const walk = {
   relation: "same_department",
   rate: 1,
   closed: new Set(),
+  from: null,      // a scanned room sign: start the floor walk there
 };
 
 const STATIONS = ["At the gate", "At the shelf", "In the card catalogue", "In the almanac", "On the floor", "At the purchase desk"];
@@ -419,6 +420,7 @@ $("#view-walk").addEventListener("click", (e) => {
   else if (d.edge) { walk.closed.has(d.edge) ? walk.closed.delete(d.edge) : walk.closed.add(d.edge); floorPlan(); }
   else if (d.rate) { walk.rate = Number(d.rate); contour(); }
   else if (d.act === "reopen") { walk.closed.clear(); floorPlan(); }
+  else if (d.act === "desk") { walk.from = null; $("#scanned").hidden = true; floorPlan(); }
   else if (d.act === "real") renderGate();
   else act(d.act).catch(fail);
 });

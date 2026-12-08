@@ -62,6 +62,11 @@ def main(out: Path) -> None:
             save(f"data/walk/{student}-{book}.json", walk)
             (out / f"data/qr/{student}-{book}.svg").write_text(client.get(f"{base}/qr").text, encoding="utf-8")
 
+        rooms = get("/api/walk/1/1")["graphs"]["undirected_network"]["nodes"]
+        kit = [("card", s["id"]) for s in overview["students"]] + [("tag", b["id"]) for b in overview["books"]]
+        for kind, ident in kit + [("room", node["id"]) for node in rooms]:
+            (out / f"data/qr/{kind}-{ident}.svg").write_text(client.get(f"/api/kit/{kind}/{ident}/qr").text, encoding="utf-8")
+
     for source in (ROOT / "frontend").iterdir():
         if source.name != "index.html":
             shutil.copy(source, out / "static" / source.name)
