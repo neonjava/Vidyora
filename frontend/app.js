@@ -9,6 +9,8 @@ const state = {
   stuBookQuery: "",
   fetchedBookMeta: null,
   selectedCopyBookId: null,
+  circFilter: "ALL",
+  chartRange: "7D",
 };
 
 const PALETTE = {
@@ -207,18 +209,20 @@ function showApp(user) {
   const isAdmin = role === "ADMIN";
   const isStaff = role === "ADMIN" || role === "LIBRARIAN";
 
-  document.getElementById("user-badge").textContent = `${user.name} (${role})`;
+  document.getElementById("user-badge").textContent = `${user.name}`;
+  const subRole = document.getElementById("user-role-sub");
+  if (subRole) subRole.textContent = role === "ADMIN" ? "Admin · System" : role === "LIBRARIAN" ? "Librarian · Desk" : "Student · Portal";
+  const greet = document.getElementById("topbar-greeting");
+  if (greet) greet.textContent = user.name || role;
   const av = document.getElementById("user-avatar");
   if (av) {
     av.textContent = (user.name || user.username || "U").charAt(0).toUpperCase();
     av.title = `${user.name} (${role})`;
   }
-  document.getElementById("portal-title").textContent = "GMU Library";
+  document.getElementById("portal-title").textContent = "INTELLIGENT LMS";
   document.getElementById("portal-subtitle").textContent = isStudent
-    ? "Loans, Renewals, AI Search & Recommendations"
-    : isAdmin
-    ? "RBAC Governance, Audit Logs, Analytics & Circulation"
-    : "Circulation, QR Check-In/Out, Analytics & Insights Lab";
+    ? "Student Library Portal"
+    : "Main Campus Library";
 
   document.querySelectorAll(".admin-only").forEach((el) => el.classList.toggle("hidden", !isAdmin));
   document.querySelectorAll(".staff-only").forEach((el) => el.classList.toggle("hidden", !isStaff));
@@ -236,8 +240,9 @@ function showApp(user) {
     "scheduler-feedback",
     "acq-feedback",
     "notif-feedback",
+    "dash-circ-feedback",
   ].forEach((id) => document.getElementById(id)?.classList.add("hidden"));
-  switchTab(isAdmin ? "admin-console" : isStudent ? "student-home" : "overview");
+  switchTab(isStudent ? "student-home" : "overview");
 }
 
 async function loadRoleHome(user) {
@@ -485,10 +490,10 @@ function renderStudentDashboard(data) {
   document.getElementById("stu-profile-line").textContent = `USN: ${stu.usn} · Card: ${stu.card_id} · Dept: ${stu.department} (Sem ${stu.semester})`;
 
   document.getElementById("stu-kpis").innerHTML = `
-    <div class="stat-card"><div class="stat-label">Issued Books</div><div class="stat-value">${k.active_loans} / ${k.borrow_limit}</div></div>
-    <div class="stat-card"><div class="stat-label">My Reservations</div><div class="stat-value stat-accent">${k.waiting_reservations}</div></div>
-    <div class="stat-card"><div class="stat-label">Pending Fines</div><div class="stat-value" style="color:${k.pending_fine_inr ? PALETTE.coral : PALETTE.emerald}">₹${k.pending_fine_inr}</div></div>
-    <div class="stat-card"><div class="stat-label">Account Status</div><div class="stat-value" style="font-size:1.2rem;color:${k.is_eligible ? PALETTE.emerald : PALETTE.coral}">${k.is_eligible ? "Eligible" : "Action Needed"}</div></div>
+    ${renderKpiCard("Issued Books", `${k.active_loans} / ${k.borrow_limit}`, `Borrow limit ${k.borrow_limit}`, "book", PALETTE.marigoldBright, "4,14 14,10 24,12 34,6 44,9 54,4")}
+    ${renderKpiCard("My Reservations", `${k.waiting_reservations}`, "Active queue holds", "clock", PALETTE.marigold, "4,16 14,15 24,11 34,13 44,8 54,7")}
+    ${renderKpiCard("Pending Fines", `₹${k.pending_fine_inr}`, k.pending_fine_inr > 0 ? "Pay online anytime" : "All cleared", "wallet", k.pending_fine_inr ? PALETTE.coral : PALETTE.emerald, "4,8 14,10 24,12 34,14 44,16 54,16")}
+    ${renderKpiCard("Account Status", k.is_eligible ? "Eligible" : "Restricted", `Sem ${stu.semester} · ${stu.department}`, "check", k.is_eligible ? PALETTE.emerald : PALETTE.coral, "4,12 14,11 24,8 34,9 44,5 54,4")}
   `;
 
   const noticeEl = document.getElementById("stu-notice-banner");
@@ -552,6 +557,15 @@ function renderStudentDashboard(data) {
   }
 
   const bookMap = Object.fromEntries(data.books.map((b) => [b.id, b]));
+  renderAiBookCards(
+    "stu-rec-cards",
+    (data.recommended_books || []).map((rec, idx) => ({
+      ...(bookMap[rec.book_id] || rec),
+      id: rec.book_id,
+      match_pct: Math.max(82, 97 - idx * 3),
+    })),
+    true
+  );
   document.getElementById("stu-recommendations-table").innerHTML = `
     <table>
       <thead><tr><th>#</th><th>Title</th><th>Why Recommended</th><th>Available</th><th>Action</th></tr></thead>
@@ -818,6 +832,9 @@ window.updateCopyStatus = async function (copyId, statusVal) {
 window.previewCopyQr = async function (copyId, accNo) {
   const r = await fetch(`/api/library/copies/${copyId}/qr`);
   const svg = await r.text();
+  const scanIn = document.getElementById("scan-book-code");
+  if (scanIn) scanIn.value = `LIB-COPY:${copyId}:${accNo}`;
+  switchTab("circulation");
   const area = document.getElementById("qr-preview-area");
   if (!area) return;
   area.innerHTML = `
@@ -827,21 +844,211 @@ window.previewCopyQr = async function (copyId, accNo) {
       <code>LIB-COPY:${copyId}:${esc(accNo)}</code>
     </div>
   `;
-  const det = area.closest("details");
-  if (det) det.open = true;
   area.scrollIntoView({ behavior: "smooth", block: "nearest" });
 };
 
+function renderKpiCard(title, value, sub, iconKind, colorHex, sparkPoints) {
+  const icons = {
+    book: `<svg viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`,
+    swap: `<svg viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>`,
+    clock: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+    wallet: `<svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>`,
+    check: `<svg viewBox="0 0 24 24"><path d="M9 12l2 2 4-4"/><circle cx="12" cy="12" r="9"/></svg>`,
+  };
+  return `
+    <div class="kpi-card">
+      <div class="kpi-top">
+        <span class="kpi-title">${esc(title)}</span>
+        <span class="kpi-icon-box" style="color:${colorHex}">${icons[iconKind] || icons.book}</span>
+      </div>
+      <div class="kpi-val" style="${colorHex === PALETTE.coral ? `color:${PALETTE.coral}` : ""}">${esc(value)}</div>
+      <div class="kpi-bot">
+        <span class="kpi-sub">${esc(sub)}</span>
+        <svg class="kpi-spark" viewBox="0 0 58 22" preserveAspectRatio="none">
+          <polyline fill="none" stroke="${colorHex}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" points="${sparkPoints}" />
+        </svg>
+      </div>
+    </div>
+  `;
+}
+
+function renderAiBookCards(containerId, books, isStudentView = false) {
+  const box = document.getElementById(containerId);
+  if (!box) return;
+  const coverPalettes = {
+    "CAT-DM": "linear-gradient(135deg,#0e7490 0%,#06b6d4 100%)",
+    "CAT-ALG": "linear-gradient(135deg,#0284c7 0%,#38bdf8 100%)",
+    "CAT-AI": "linear-gradient(135deg,#0f766e 0%,#14b8a6 100%)",
+    "CAT-OPT": "linear-gradient(135deg,#155e75 0%,#0891b2 100%)",
+    "CAT-NET": "linear-gradient(135deg,#0369a1 0%,#06b6d4 100%)",
+    "CAT-ARC": "linear-gradient(135deg,#1e3a5f 0%,#0e7490 100%)",
+    "CAT-GEN": "linear-gradient(135deg,#0e7490 0%,#22d3ee 100%)",
+  };
+  const top4 = (books || []).slice(0, 4);
+  box.innerHTML = top4
+    .map((b, idx) => {
+      const grad = coverPalettes[b.category_code] || coverPalettes["CAT-DM"];
+      const matchScore = b.match_pct || Math.min(98, Math.max(82, Number(b.demand_score || 85)));
+      const availBadge =
+        b.available_copies > 0
+          ? `<span class="pill pill-ok">Available (${b.available_copies})</span>`
+          : `<span class="pill pill-warn">Waitlist</span>`;
+      const actionBtn = isStudentView
+        ? b.available_copies > 0
+          ? `<button class="btn btn-sm btn-primary" style="width:100%;" onclick="studentBorrowOrReserve(${b.id}, true)">Borrow</button>`
+          : `<button class="btn btn-sm btn-outline" style="width:100%;" onclick="studentBorrowOrReserve(${b.id}, false)">Reserve</button>`
+        : `<button class="btn btn-sm btn-light" style="width:100%;" onclick="switchTab('catalog'); inspectBookCopies(${b.id});">Copies (${b.total_copies})</button>`;
+      return `
+        <div class="book-mini-card">
+          <div class="book-cover-art" style="background:${grad};">
+            <span class="book-match-badge">${matchScore}% Match</span>
+            <span class="book-cover-title">${esc(b.title)}</span>
+          </div>
+          <div>
+            <div class="book-mini-title" title="${esc(b.title)}">${esc(b.title)}</div>
+            <div class="book-mini-author" title="${esc(b.author)}">${esc(b.author || "")}</div>
+          </div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.25rem;flex-wrap:wrap;">${availBadge}</div>
+          ${actionBtn}
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function renderDashboardAnalyticsChart(data) {
+  const el = document.getElementById("dash-analytics-chart");
+  const bar = document.getElementById("dash-forecast-bar");
+  if (!el) return;
+
+  const range = state.chartRange || "7D";
+  const baseActive = Math.max(4, (data.kpis?.active_borrowings || 5) * 10);
+  const seriesByRange = {
+    "7D": {
+      labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+      issued: [baseActive * 0.68, baseActive * 0.55, baseActive * 0.92, baseActive * 0.72, baseActive * 0.96, baseActive * 1.24, baseActive * 0.98],
+      returns: [baseActive * 0.48, baseActive * 0.74, baseActive * 0.62, baseActive * 0.88, baseActive * 0.70, baseActive * 0.80, baseActive * 1.15],
+      note: "AI Forecast: Peak weekend demand (+15%)",
+    },
+    "30D": {
+      labels: ["Wk 1", "Wk 2", "Wk 3", "Wk 4"],
+      issued: [baseActive * 2.4, baseActive * 2.8, baseActive * 2.6, baseActive * 3.2],
+      returns: [baseActive * 2.1, baseActive * 2.4, baseActive * 2.7, baseActive * 2.9],
+      note: "AI Forecast: Steady upward midterm trend",
+    },
+    "12M": {
+      labels: ["Jan", "Mar", "May", "Jul", "Sep", "Nov"],
+      issued: [baseActive * 6.5, baseActive * 8.2, baseActive * 7.4, baseActive * 5.8, baseActive * 9.1, baseActive * 9.6],
+      returns: [baseActive * 6.1, baseActive * 7.6, baseActive * 7.8, baseActive * 5.6, baseActive * 8.4, baseActive * 8.9],
+      note: "AI Forecast: Semester peak in Sep–Nov",
+    },
+  };
+  const cfg = seriesByRange[range] || seriesByRange["7D"];
+  const w = 520, h = 195, padL = 36, padR = 16, padT = 18, padB = 28;
+  const maxVal = Math.max(...cfg.issued, ...cfg.returns, 10) * 1.15;
+  const pts = (arr) =>
+    arr
+      .map((val, idx) => {
+        const x = padL + (idx / Math.max(1, arr.length - 1)) * (w - padL - padR);
+        const y = padT + (1 - val / maxVal) * (h - padT - padB);
+        return [x, y];
+      });
+  const issuedPts = pts(cfg.issued);
+  const retPts = pts(cfg.returns);
+  const toPath = (p) => p.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
+
+  const gridLines = [0.25, 0.5, 0.75, 1]
+    .map((f) => {
+      const y = padT + (1 - f) * (h - padT - padB);
+      const lbl = Math.round(maxVal * f);
+      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="${PALETTE.gridLine}" stroke-dasharray="3 3" />
+              <text x="4" y="${(y + 4).toFixed(1)}" fill="${PALETTE.silverMuted}" font-size="10">${lbl}</text>`;
+    })
+    .join("");
+  const xLabels = cfg.labels
+    .map((lbl, idx) => {
+      const x = padL + (idx / Math.max(1, cfg.labels.length - 1)) * (w - padL - padR);
+      return `<text x="${x.toFixed(1)}" y="${h - 6}" text-anchor="middle" fill="${PALETTE.silverMuted}" font-size="10">${esc(lbl)}</text>`;
+    })
+    .join("");
+
+  el.innerHTML = `
+    <svg viewBox="0 0 ${w} ${h}">
+      ${gridLines}
+      ${xLabels}
+      <path d="${toPath(retPts)}" fill="none" stroke="${PALETTE.marigoldBright}" stroke-width="2.6" stroke-linecap="round" />
+      <path d="${toPath(issuedPts)}" fill="none" stroke="${PALETTE.marigold}" stroke-width="3" stroke-linecap="round" />
+      ${retPts.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4" fill="#fff" stroke="${PALETTE.marigoldBright}" stroke-width="2.2" />`).join("")}
+      ${issuedPts.map(([x, y]) => `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.3" fill="#fff" stroke="${PALETTE.marigold}" stroke-width="2.4" />`).join("")}
+    </svg>
+  `;
+  if (bar) {
+    bar.innerHTML = `
+      <span class="forecast-pill">${esc(cfg.note)}</span>
+      <span class="small muted">
+        <strong style="color:${PALETTE.marigold};">●</strong> Issued Velocity &nbsp;
+        <strong style="color:${PALETTE.marigoldBright};">●</strong> Returns &amp; Restocks
+      </span>
+    `;
+  }
+}
+
+function renderFilteredBorrowingsTable(data) {
+  const filter = state.circFilter || "ALL";
+  const now = Date.now();
+  const rows = (data.borrowings || []).filter((br) => {
+    if (filter === "ALL") return true;
+    if (filter === "DUE_SOON") {
+      if (br.status !== "ACTIVE") return false;
+      const diffDays = (new Date(br.due_at).getTime() - now) / 86400000;
+      return diffDays <= 7;
+    }
+    return br.status === filter;
+  });
+
+  document.getElementById("borrowings-table").innerHTML = rows.length
+    ? `<table>
+        <thead><tr><th>Patron / ID</th><th>Book &amp; Copy</th><th>Issue Date</th><th>Due Date</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${rows
+            .map(
+              (br) => `
+            <tr>
+              <td><strong>${esc(br.student_name)}</strong><div class="small muted"><code>${esc(br.student_usn)}</code></div></td>
+              <td>${esc(br.book_title)}${br.copy_accession ? ` <span class="pill pill-info">${esc(br.copy_accession)}</span>` : ""}</td>
+              <td class="small">${new Date(br.issued_at).toLocaleDateString()}</td>
+              <td class="small">${new Date(br.due_at).toLocaleDateString()}</td>
+              <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" || br.status === "LOST" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
+              <td style="white-space:nowrap;">
+                ${br.copy_id ? `<button class="btn btn-sm btn-light" onclick="previewCopyQr(${br.copy_id}, '${esc(br.copy_accession || "COPY")}')">Scan QR</button>` : ""}
+                ${br.status !== "RETURNED" && br.status !== "LOST" ? ` <button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : ""}
+                ${br.status === "ACTIVE" ? ` <button class="btn btn-sm btn-light" onclick="renewBook(${br.id}, false)">Renew</button>` : ""}
+                ${br.copy_id && (br.status === "ACTIVE" || br.status === "OVERDUE") ? ` <button class="btn btn-sm btn-light" onclick="reportLostCopy(${br.copy_id}, ${br.id}, false)">Lost</button>` : ""}
+              </td>
+            </tr>`
+            )
+            .join("")}
+        </tbody>
+      </table>`
+    : `<div class="alert muted">No circulation records match filter "${esc(filter)}".</div>`;
+}
+
 function renderOverview(data) {
   const k = data.kpis;
+  const totalFines = (data.students || []).reduce((acc, s) => acc + Number(s.fine_balance || 0), 0);
+  const totalLimit = (data.students || []).reduce((acc, s) => acc + Number(s.borrow_limit || 4), 0) || 1;
+  const capPct = Math.round((k.active_borrowings / totalLimit) * 100);
+
   document.getElementById("overview-kpis").innerHTML = `
-    <div class="stat-card"><div class="stat-label">Students</div><div class="stat-value">${k.total_students}</div></div>
-    <div class="stat-card"><div class="stat-label">Book Titles</div><div class="stat-value">${k.total_titles}</div></div>
-    <div class="stat-card"><div class="stat-label">Available Copies</div><div class="stat-value stat-accent">${k.available_copies} / ${k.total_copies}</div></div>
-    <div class="stat-card"><div class="stat-label">Active Loans</div><div class="stat-value">${k.active_borrowings}</div></div>
-    <div class="stat-card"><div class="stat-label">Overdue</div><div class="stat-value" style="color:${k.overdue_borrowings ? PALETTE.coral : PALETTE.emerald}">${k.overdue_borrowings}</div></div>
-    <div class="stat-card"><div class="stat-label">Waitlist</div><div class="stat-value">${k.waiting_reservations}</div></div>
+    ${renderKpiCard("Total Books", `${k.total_copies}`, `${k.available_copies} available · ${k.total_titles} titles`, "book", PALETTE.marigold, "4,16 14,13 24,14 34,9 44,7 54,4")}
+    ${renderKpiCard("Active Loans", `${k.active_borrowings}`, `${capPct}% capacity · ${k.waiting_reservations} holds`, "swap", PALETTE.marigoldBright, "4,14 14,16 24,11 34,12 44,6 54,5")}
+    ${renderKpiCard("Overdue Items", `${k.overdue_borrowings}`, k.overdue_borrowings ? "Alerts queued" : "All on schedule", "clock", k.overdue_borrowings ? PALETTE.coral : PALETTE.emerald, "4,6 14,9 24,8 34,12 44,14 54,16")}
+    ${renderKpiCard("Pending Fines", `₹${Math.round(totalFines)}`, "Online gateway ready", "wallet", PALETTE.emerald, "4,15 14,13 24,10 34,11 44,6 54,3")}
   `;
+
+  renderDashboardAnalyticsChart(data);
+  const topBooks = [...(data.books || [])].sort((a, b) => Number(b.demand_score || 0) - Number(a.demand_score || 0));
+  renderAiBookCards("dash-ai-cards", topBooks, false);
 
   const stuHtml = data.students
     .map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.usn)}) — ${s.has_overdue ? "OVERDUE" : s.is_eligible ? "Eligible" : "Blocked"}</option>`)
@@ -854,30 +1061,7 @@ function renderOverview(data) {
     .join("");
   updateCirculationCopiesDropdown();
 
-  document.getElementById("borrowings-table").innerHTML = `
-    <table>
-      <thead><tr><th>Student</th><th>Book / Copy</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody>
-        ${data.borrowings
-          .map(
-            (br) => `
-          <tr>
-            <td>${esc(br.student_name)}</td>
-            <td>${esc(br.book_title)}${br.copy_accession ? ` <span class="pill pill-info">${esc(br.copy_accession)}</span>` : ""}</td>
-            <td class="small">${new Date(br.due_at).toLocaleDateString()}</td>
-            <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" || br.status === "LOST" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
-            <td style="white-space:nowrap;">
-              ${br.status !== "RETURNED" && br.status !== "LOST" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}
-              ${br.status === "ACTIVE" ? ` <button class="btn btn-sm btn-light" onclick="renewBook(${br.id}, false)">Renew</button>` : ""}
-              ${br.copy_id && (br.status === "ACTIVE" || br.status === "OVERDUE") ? ` <button class="btn btn-sm btn-light" onclick="reportLostCopy(${br.copy_id}, ${br.id}, false)">Lost</button>` : ""}
-            </td>
-          </tr>
-        `
-          )
-          .join("")}
-      </tbody>
-    </table>
-  `;
+  renderFilteredBorrowingsTable(data);
 
   document.getElementById("reservations-table").innerHTML = `
     <table>
@@ -2383,6 +2567,53 @@ window.addEventListener("DOMContentLoaded", async () => {
   loadPublicOpac("");
 
   document.getElementById("circ-book")?.addEventListener("change", updateCirculationCopiesDropdown);
+
+  document.getElementById("btn-dash-view-all")?.addEventListener("click", () => switchTab("catalog"));
+
+  document.querySelectorAll("#dash-chart-range .seg-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#dash-chart-range .seg-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.chartRange = btn.dataset.range || "7D";
+      if (state.overview) renderDashboardAnalyticsChart(state.overview);
+    });
+  });
+
+  document.querySelectorAll("#dash-circ-filters .seg-pill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#dash-circ-filters .seg-pill").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.circFilter = btn.dataset.filter || "ALL";
+      if (state.overview) renderFilteredBorrowingsTable(state.overview);
+    });
+  });
+
+  const handleGlobalSearch = async () => {
+    const q = (document.getElementById("global-search-input")?.value || "").trim();
+    if (!state.user) return;
+    if (state.user.role === "STUDENT") {
+      switchTab("student-browse");
+      const inp = document.getElementById("stu-nl-search");
+      if (inp) inp.value = q;
+      if (q) document.getElementById("btn-stu-ai-search")?.click();
+    } else {
+      switchTab("catalog");
+      const inp = document.getElementById("book-search");
+      if (inp) {
+        inp.value = q;
+        state.bookQuery = q;
+        if (state.overview) renderBooksTable(state.overview.books);
+      }
+    }
+  };
+  document.getElementById("btn-global-ask-ai")?.addEventListener("click", handleGlobalSearch);
+  document.getElementById("global-search-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      handleGlobalSearch();
+    }
+  });
+  document.getElementById("btn-global-qr")?.addEventListener("click", () => switchTab("circulation"));
 
   document.getElementById("btn-run-scheduler")?.addEventListener("click", async () => {
     const fb = document.getElementById("scheduler-feedback");
