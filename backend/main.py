@@ -10,9 +10,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Deque, Dict, List
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
@@ -20,9 +22,13 @@ from backend.auth import (
     REVOKED_TOKENS,
     authenticate_user,
     create_access_token,
+    create_refresh_token,
+    decode_access_token,
     get_current_user,
     get_optional_user,
+    limiter,
     require_roles,
+    revoke_token_entry,
     serialize_user,
 )
 from backend.config import get_settings
@@ -30,13 +36,16 @@ from backend.database import (
     ApiExecutionLog,
     AuditLog,
     Book,
+    BookCopy,
     Borrowing,
     Category,
     EmailNotification,
+    PaymentTransaction,
     Reservation,
     SessionLocal,
     Student,
     User,
+    create_book_copies_for_book,
     engine,
     get_db,
     hash_password,
@@ -59,7 +68,9 @@ from backend.services.circulation import (
     renew_book_service,
     return_book_service,
     sweep_overdues_service,
+    sync_book_copy_counts,
 )
+from backend.services.metadata import fetch_isbn_metadata
 from backend.services.operations import (
     dispatch_email_reminders,
     generate_qr_svg,
@@ -67,48 +78,86 @@ from backend.services.operations import (
     process_qr_scan,
 )
 from backend.walk import build_router as build_walk_router
+from backend.services.payments import (
+    build_receipt_pdf,
+    create_payment_order_service,
+    process_payment_webhook_service,
+    report_lost_copy_service,
+)
+from backend.services.scheduler import (
+    get_scheduler_status,
+    run_nightly_maintenance_job,
+    start_scheduler,
+    stop_scheduler,
+)
+from backend.services.spaces_acquisitions import (
+    book_seat_service,
+    cancel_seat_booking_service,
+    create_acquisition_request_service,
+    list_acquisitions_overview,
+    list_spaces_overview,
+    update_acquisition_service,
+)
 from backend.schemas import (
+    AcquisitionCreateRequest,
+    AcquisitionUpdateRequest,
     AdminRoleUpdateRequest,
     AdminUserCreateRequest,
+    BookCopyCreateRequest,
+    BookCopyUpdateRequest,
     BookCreateRequest,
     CombinatoricsRequest,
     CsvImportRequest,
+    EresourceAttachRequest,
     FinePayRequest,
     GraphRequest,
     LibraryActionRequest,
     LogicEvalRequest,
     LoginRequest,
+    LostReportRequest,
     OptimizationRequest,
+    PaymentOrderCreateRequest,
+    PaymentWebhookRequest,
     RecurrenceRequest,
+    RefreshTokenRequest,
     RegisterRequest,
     RelationsRequest,
     RenewActionRequest,
     ReturnActionRequest,
     ScanActionRequest,
+    SeatBookingRequest,
     StudentCreateRequest,
 )
 
 settings = get_settings()
 FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
+ERESOURCE_DIR = FRONTEND_DIR / "assets" / "eresources"
 TRACE_BUFFER: Deque[Dict[str, Any]] = deque(maxlen=40)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     init_db()
-    yield
+    start_scheduler()
+    try:
+        yield
+    finally:
+        stop_scheduler()
 
 
 app = FastAPI(
     title="Intelligent Library Management System (UE25CS2301)",
     description=(
-        "Production AI Library Management System with FastAPI, PostgreSQL/SQLite + Alembic, "
-        "JWT RBAC (Admin/Librarian/Student), Hybrid AI Recommendations, Semantic/Fuzzy Search, "
-        "Analytics, QR/CSV/Email Operations, and Discrete Mathematics Insights Lab (Units 1–6)."
+        "Enterprise AI Library Management System with FastAPI, PostgreSQL/SQLite + Alembic, "
+        "Copy-Level Asset Tracking, Midnight APScheduler Jobs, Open Library/Google Books ISBN Metadata & E-Resources, "
+        "Payment Webhooks & PDF Receipts, Refresh Tokens + SlowAPI Rate Limiting + Public OPAC, "
+        "Reading Room Booking, Acquisitions/Budgets, and Discrete Mathematics Insights Lab (Units 1–6)."
     ),
     version=settings.app_version,
     lifespan=lifespan,
 )
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 def _record_trace(
@@ -166,11 +215,13 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
     students = db.query(Student).order_by(Student.id).all()
     categories = db.query(Category).order_by(Category.access_tier, Category.id).all()
     books = db.query(Book).order_by(Book.id).all()
+    copies = db.query(BookCopy).order_by(BookCopy.book_id, BookCopy.id).all()
     borrowings = db.query(Borrowing).order_by(Borrowing.id.desc()).all()
     reservations = db.query(Reservation).order_by(Reservation.book_id, Reservation.priority_rank).all()
 
     student_lookup = {s.id: s for s in students}
     book_lookup = {b.id: b for b in books}
+    copy_lookup = {c.id: c for c in copies}
 
     active_counts: Dict[int, int] = {}
     for br in borrowings:
@@ -208,8 +259,29 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
             "available_copies": b.available_copies,
             "demand_score": b.demand_score,
             "priority_level": b.priority_level,
+            "publisher": b.publisher,
+            "cover_url": b.cover_url,
+            "summary": b.summary,
+            "eresource_url": b.eresource_url,
+            "eresource_format": b.eresource_format,
+            "replacement_cost": round(float(b.replacement_cost or 550.0), 2),
         }
         for b in books
+    ]
+
+    copy_list = [
+        {
+            "id": cp.id,
+            "book_id": cp.book_id,
+            "book_title": book_lookup[cp.book_id].title if cp.book_id in book_lookup else "",
+            "book_isbn": book_lookup[cp.book_id].isbn if cp.book_id in book_lookup else "",
+            "accession_number": cp.accession_number,
+            "barcode_id": cp.barcode_id,
+            "shelf_location": cp.shelf_location,
+            "condition": cp.condition,
+            "status": cp.status,
+        }
+        for cp in copies
     ]
 
     category_list = [
@@ -232,6 +304,8 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
             "student_usn": student_lookup[br.student_id].usn if br.student_id in student_lookup else "",
             "book_id": br.book_id,
             "book_title": book_lookup[br.book_id].title if br.book_id in book_lookup else "",
+            "copy_id": br.copy_id,
+            "copy_accession": copy_lookup[br.copy_id].accession_number if br.copy_id in copy_lookup else None,
             "issued_at": br.issued_at.isoformat(),
             "due_at": br.due_at.isoformat(),
             "returned_at": br.returned_at.isoformat() if br.returned_at else None,
@@ -253,6 +327,7 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
             "book_id": rs.book_id,
             "book_title": book_lookup[rs.book_id].title if rs.book_id in book_lookup else "",
             "reserved_at": rs.reserved_at.isoformat(),
+            "hold_expires_at": rs.hold_expires_at.isoformat() if rs.hold_expires_at else None,
             "priority_rank": rs.priority_rank,
             "status": rs.status,
         }
@@ -272,6 +347,7 @@ def _serialize_overview(db: Session) -> Dict[str, Any]:
         "students": student_list,
         "categories": category_list,
         "books": book_list,
+        "copies": copy_list,
         "borrowings": borrowing_list,
         "reservations": reservation_list,
     }
@@ -288,16 +364,26 @@ def health_check(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @app.post("/api/auth/login", tags=["Auth"])
-def login(req: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@limiter.limit("30/minute")
+def login(request: Request, response: Response, req: LoginRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     user = authenticate_user(db, req.username, req.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid username or password")
     token = create_access_token(user)
-    return {"token": token, "token_type": "bearer", "user": serialize_user(user)}
+    refresh = create_refresh_token(user)
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.refresh_token_expire_days * 86400,
+    )
+    return {"token": token, "refresh_token": refresh, "token_type": "bearer", "user": serialize_user(user)}
 
 
 @app.post("/api/auth/register", tags=["Auth"])
-def register_student(req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
+@limiter.limit("20/minute")
+def register_student(request: Request, response: Response, req: RegisterRequest, db: Session = Depends(get_db)) -> Dict[str, Any]:
     uname = req.username.strip().upper()
     email = req.email.strip().lower()
     if db.query(User).filter((User.username.ilike(uname)) | (User.email.ilike(email))).first():
@@ -348,15 +434,44 @@ def register_student(req: RegisterRequest, db: Session = Depends(get_db)) -> Dic
     db.commit()
     db.refresh(user)
     token = create_access_token(user)
-    return {"token": token, "token_type": "bearer", "user": serialize_user(user)}
+    refresh = create_refresh_token(user)
+    response.set_cookie(
+        key="refresh_token",
+        value=refresh,
+        httponly=True,
+        samesite="lax",
+        max_age=settings.refresh_token_expire_days * 86400,
+    )
+    return {"token": token, "refresh_token": refresh, "token_type": "bearer", "user": serialize_user(user)}
+
+
+@app.post("/api/auth/refresh", tags=["Auth"])
+def refresh_access_token(
+    request: Request,
+    req: RefreshTokenRequest | None = None,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    raw_refresh = (req.refresh_token if req else None) or request.cookies.get("refresh_token")
+    if not raw_refresh:
+        raise HTTPException(status_code=401, detail="Missing refresh token")
+    payload = decode_access_token(raw_refresh, expected_type="refresh", db=db)
+    user = db.query(User).filter(User.username == payload.get("sub")).first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="User inactive or not found")
+    new_access = create_access_token(user)
+    return {"token": new_access, "token_type": "bearer", "user": serialize_user(user)}
 
 
 @app.post("/api/auth/logout", tags=["Auth"])
-def logout(request: Request) -> Dict[str, Any]:
+def logout(request: Request, response: Response, db: Session = Depends(get_db)) -> Dict[str, Any]:
     auth = request.headers.get("Authorization", "")
     token = auth.replace("Bearer ", "").strip()
     if token:
-        REVOKED_TOKENS.add(token)
+        revoke_token_entry(db, token, "ACCESS")
+    cookie_refresh = request.cookies.get("refresh_token")
+    if cookie_refresh:
+        revoke_token_entry(db, cookie_refresh, "REFRESH")
+    response.delete_cookie("refresh_token")
     return {"success": True}
 
 
@@ -517,7 +632,7 @@ def issue_book(
     t0 = time.perf_counter()
     if current_user and current_user.role == "STUDENT" and current_user.student_id != req.student_id:
         raise HTTPException(status_code=403, detail="Students can only borrow books for their own account")
-    res = issue_book_service(db, req.student_id, req.book_id, actor=current_user)
+    res = issue_book_service(db, req.student_id, req.book_id, actor=current_user, copy_id=req.copy_id)
     overview = _serialize_overview(db)
     ctx = res["context"]
     trace = _record_trace(
@@ -706,11 +821,13 @@ def reserve_book(req: LibraryActionRequest, db: Session = Depends(get_db)) -> Di
     reserved = False
     if logic_result["decisions"]["can_reserve"]:
         new_rank = waiting_count + 1
+        now = datetime.now(timezone.utc)
         db.add(
             Reservation(
                 student_id=student.id,
                 book_id=book.id,
-                reserved_at=datetime.now(timezone.utc),
+                reserved_at=now,
+                hold_expires_at=now + timedelta(hours=settings.hold_expiry_hours),
                 priority_rank=new_rank,
                 status="WAITING",
             )
@@ -952,8 +1069,16 @@ def create_book(req: BookCreateRequest, db: Session = Depends(get_db)) -> Dict[s
         available_copies=req.total_copies,
         demand_score=req.demand_score,
         priority_level=req.priority_level.strip(),
+        publisher=req.publisher.strip() if req.publisher else None,
+        cover_url=req.cover_url.strip() if req.cover_url else None,
+        summary=req.summary.strip() if req.summary else None,
+        eresource_url=req.eresource_url.strip() if req.eresource_url else None,
+        eresource_format=req.eresource_format,
+        replacement_cost=req.replacement_cost,
     )
     db.add(bk)
+    db.flush()
+    create_book_copies_for_book(db, bk, bk.total_copies, issued_count=0)
     db.commit()
     db.refresh(bk)
 
@@ -1144,7 +1269,9 @@ def reset_library_data(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @app.get("/api/ai/search", tags=["AI & Search"])
+@limiter.limit("60/minute")
 def ai_semantic_search(
+    request: Request,
     q: str = Query(..., min_length=1, max_length=150),
     top_k: int = Query(default=8, ge=1, le=20),
     db: Session = Depends(get_db),
@@ -1501,7 +1628,438 @@ def get_backend_logs(db: Session = Depends(get_db)) -> Dict[str, Any]:
     }
 
 
+
 app.include_router(build_walk_router(_serialize_overview))
+
+
+# =========================================================================
+# ENTERPRISE FEATURES: PUBLIC OPAC, BOOK COPIES, METADATA, SCHEDULER,
+# PAYMENTS + PDF RECEIPTS, STUDY SPACES & ACQUISITIONS
+# =========================================================================
+
+
+@app.get("/api/opac/catalog", tags=["Public OPAC"])
+@limiter.limit("60/minute")
+def public_opac_catalog(
+    request: Request,
+    q: str = Query(default="", max_length=120),
+    category_code: str = Query(default="", max_length=20),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Unauthenticated guest catalog view with live physical copy counts & digital links."""
+    overview = _serialize_overview(db)
+    books = overview["books"]
+    clean_q = q.strip().lower()
+    if category_code.strip():
+        books = [b for b in books if b["category_code"].upper() == category_code.strip().upper()]
+    if clean_q:
+        books = [
+            b
+            for b in books
+            if clean_q in b["title"].lower()
+            or clean_q in b["author"].lower()
+            or clean_q in b["isbn"].lower()
+            or clean_q in b["category_code"].lower()
+        ]
+    return {
+        "total_matches": len(books),
+        "categories": overview["categories"],
+        "books": books,
+    }
+
+
+@app.get("/api/library/books/isbn-lookup/{isbn}", tags=["Metadata & E-Resources"])
+def isbn_auto_fetch(
+    isbn: str,
+    _staff: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+) -> Dict[str, Any]:
+    """Auto-populate book metadata using Open Library & Google Books APIs."""
+    return fetch_isbn_metadata(isbn)
+
+
+@app.get("/api/library/eresources", tags=["Metadata & E-Resources"])
+def list_digital_eresources(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """List books with attached PDFs, EPUBs, or external digital syllabus/repository links."""
+    rows = db.query(Book).filter(Book.eresource_url.isnot(None)).order_by(Book.id).all()
+    return {
+        "count": len(rows),
+        "eresources": [
+            {
+                "book_id": b.id,
+                "isbn": b.isbn,
+                "title": b.title,
+                "author": b.author,
+                "category_code": b.category_code,
+                "eresource_url": b.eresource_url,
+                "eresource_format": b.eresource_format or "LINK",
+                "summary": b.summary,
+            }
+            for b in rows
+        ],
+    }
+
+
+@app.post("/api/library/books/{book_id}/eresource", tags=["Metadata & E-Resources"])
+def attach_eresource_link(
+    book_id: int,
+    req: EresourceAttachRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    book.eresource_url = req.eresource_url.strip()
+    book.eresource_format = req.eresource_format
+    record_audit(db, current_user, "ATTACH_ERESOURCE", "book", str(book.id), f"Linked {req.eresource_format} e-resource to '{book.title}'.")
+    db.commit()
+    return {"success": True, "message": f"Attached {req.eresource_format} e-resource to '{book.title}'.", "overview": _serialize_overview(db)}
+
+
+@app.post("/api/library/books/{book_id}/eresource-upload", tags=["Metadata & E-Resources"])
+async def upload_eresource_file(
+    book_id: int,
+    file: UploadFile = File(...),
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    ERESOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    safe_name = f"book_{book.id}_{Path(file.filename or 'resource.pdf').name.replace(' ', '_')}"
+    ext = Path(safe_name).suffix.lower()
+    fmt = "EPUB" if ext == ".epub" else "PDF"
+    target = ERESOURCE_DIR / safe_name
+    content = await file.read()
+    target.write_bytes(content)
+    book.eresource_url = f"/static/assets/eresources/{safe_name}"
+    book.eresource_format = fmt
+    record_audit(db, current_user, "UPLOAD_ERESOURCE", "book", str(book.id), f"Uploaded digital {fmt} '{safe_name}' for '{book.title}'.")
+    db.commit()
+    return {
+        "success": True,
+        "message": f"Uploaded digital {fmt} for '{book.title}'.",
+        "eresource_url": book.eresource_url,
+        "overview": _serialize_overview(db),
+    }
+
+
+@app.get("/api/library/copies", tags=["Copy Tracking"])
+def list_all_copies(
+    book_id: int | None = Query(default=None, ge=1),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    q = db.query(BookCopy).order_by(BookCopy.book_id, BookCopy.id)
+    if book_id is not None:
+        q = q.filter(BookCopy.book_id == book_id)
+    copies = q.all()
+    book_map = {b.id: b for b in db.query(Book).all()}
+    return {
+        "copies": [
+            {
+                "id": cp.id,
+                "book_id": cp.book_id,
+                "book_title": book_map[cp.book_id].title if cp.book_id in book_map else "",
+                "book_isbn": book_map[cp.book_id].isbn if cp.book_id in book_map else "",
+                "accession_number": cp.accession_number,
+                "barcode_id": cp.barcode_id,
+                "shelf_location": cp.shelf_location,
+                "condition": cp.condition,
+                "status": cp.status,
+            }
+            for cp in copies
+        ]
+    }
+
+
+@app.get("/api/library/books/{book_id}/copies", tags=["Copy Tracking"])
+def list_book_copies(book_id: int, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    copies = db.query(BookCopy).filter(BookCopy.book_id == book_id).order_by(BookCopy.id).all()
+    return {
+        "book_id": book.id,
+        "title": book.title,
+        "copies": [
+            {
+                "id": cp.id,
+                "accession_number": cp.accession_number,
+                "barcode_id": cp.barcode_id,
+                "shelf_location": cp.shelf_location,
+                "condition": cp.condition,
+                "status": cp.status,
+            }
+            for cp in copies
+        ],
+    }
+
+
+@app.post("/api/library/books/{book_id}/copies", tags=["Copy Tracking"])
+def add_physical_copy(
+    book_id: int,
+    req: BookCopyCreateRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    book = db.query(Book).filter(Book.id == book_id).first()
+    if not book:
+        raise HTTPException(status_code=404, detail="Book not found")
+    seq = db.query(BookCopy).filter(BookCopy.book_id == book.id).count() + 1
+    clean_isbn = "".join(ch for ch in book.isbn if ch.isalnum())[-10:] or str(book.id)
+    acc = (req.accession_number or f"ACC-{book.id:03d}-{seq:02d}").strip()
+    bc = (req.barcode_id or f"BC-{clean_isbn}-{seq:02d}").strip()
+    while db.query(BookCopy).filter((BookCopy.accession_number == acc) | (BookCopy.barcode_id == bc)).first():
+        seq += 1
+        acc = f"ACC-{book.id:03d}-{seq:02d}"
+        bc = f"BC-{clean_isbn}-{seq:02d}"
+    cp = BookCopy(
+        book_id=book.id,
+        accession_number=acc,
+        barcode_id=bc,
+        shelf_location=(req.shelf_location or f"{book.section} · Rack 1").strip(),
+        condition=req.condition,
+        status=req.status,
+    )
+    db.add(cp)
+    db.flush()
+    sync_book_copy_counts(db, book)
+    record_audit(db, current_user, "ADD_BOOK_COPY", "book_copy", str(cp.id), f"Added copy {acc} ({bc}) for '{book.title}'.")
+    db.commit()
+    return {"success": True, "copy_id": cp.id, "accession_number": cp.accession_number, "overview": _serialize_overview(db)}
+
+
+@app.patch("/api/library/copies/{copy_id}", tags=["Copy Tracking"])
+def update_physical_copy(
+    copy_id: int,
+    req: BookCopyUpdateRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cp = db.query(BookCopy).filter(BookCopy.id == copy_id).first()
+    if not cp:
+        raise HTTPException(status_code=404, detail="BookCopy not found")
+    if req.shelf_location is not None:
+        cp.shelf_location = req.shelf_location.strip()
+    if req.condition is not None:
+        cp.condition = req.condition
+    if req.status is not None:
+        cp.status = req.status
+    book = db.query(Book).filter(Book.id == cp.book_id).first()
+    if book:
+        sync_book_copy_counts(db, book)
+    record_audit(db, current_user, "UPDATE_BOOK_COPY", "book_copy", str(cp.id), f"Updated {cp.accession_number}: status={cp.status}, condition={cp.condition}.")
+    db.commit()
+    return {"success": True, "message": f"Updated {cp.accession_number} ({cp.status}, {cp.condition}).", "overview": _serialize_overview(db)}
+
+
+@app.get("/api/library/copies/{copy_id}/qr", tags=["Copy Tracking"])
+def get_copy_qr(copy_id: int, db: Session = Depends(get_db)) -> Response:
+    cp = db.query(BookCopy).filter(BookCopy.id == copy_id).first()
+    if not cp:
+        raise HTTPException(status_code=404, detail="BookCopy not found")
+    isbn = cp.book.isbn if cp.book else ""
+    svg = generate_qr_svg(f"LIB-COPY:{cp.id}:{cp.accession_number}:{isbn}")
+    return Response(content=svg, media_type="image/svg+xml")
+
+
+@app.post("/api/library/copies/{copy_id}/report-lost", tags=["Financials & Payments"])
+def report_lost_copy(
+    copy_id: int,
+    req: LostReportRequest | None = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = report_lost_copy_service(
+        db,
+        copy_id=copy_id,
+        borrowing_id=req.borrowing_id if req else None,
+        notes=req.notes if req else None,
+        actor=current_user,
+    )
+    return {**res, "overview": _serialize_overview(db)}
+
+
+@app.get("/api/scheduler/status", tags=["Scheduler"])
+def scheduler_status(
+    _staff: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return get_scheduler_status(db)
+
+
+@app.post("/api/scheduler/run-now", tags=["Scheduler"])
+def scheduler_run_now(
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = run_nightly_maintenance_job(db=db, trigger_type="MANUAL", actor=current_user)
+    return {**res, "scheduler": get_scheduler_status(db), "overview": _serialize_overview(db)}
+
+
+@app.post("/api/payments/create-order", tags=["Financials & Payments"])
+def create_payment_order(
+    req: PaymentOrderCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    if current_user.role == "STUDENT" and current_user.student_id != req.student_id:
+        raise HTTPException(status_code=403, detail="Students can only pay for their own account")
+    return create_payment_order_service(
+        db,
+        student_id=req.student_id,
+        amount=req.amount,
+        payment_type=req.payment_type,
+        provider=req.provider,
+        borrowing_id=req.borrowing_id,
+        copy_id=req.copy_id,
+        actor=current_user,
+    )
+
+
+@app.post("/api/payments/webhook", tags=["Financials & Payments"])
+def payment_webhook(
+    req: PaymentWebhookRequest,
+    x_webhook_signature: str = Header(default=""),
+    current_user: User | None = Depends(get_optional_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return process_payment_webhook_service(
+        db,
+        gateway_order_id=req.gateway_order_id,
+        gateway_payment_id=req.gateway_payment_id,
+        status_val=req.status,
+        signature=x_webhook_signature,
+        actor=current_user,
+    )
+
+
+@app.get("/api/payments/history", tags=["Financials & Payments"])
+def payment_history(
+    student_id: int | None = Query(default=None, ge=1),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    q = db.query(PaymentTransaction).order_by(PaymentTransaction.id.desc())
+    if current_user.role == "STUDENT":
+        q = q.filter(PaymentTransaction.student_id == current_user.student_id)
+    elif student_id is not None:
+        q = q.filter(PaymentTransaction.student_id == student_id)
+    txs = q.limit(50).all()
+    stu_map = {s.id: s for s in db.query(Student).all()}
+    return {
+        "transactions": [
+            {
+                "id": tx.id,
+                "student_id": tx.student_id,
+                "student_usn": stu_map[tx.student_id].usn if tx.student_id in stu_map else "",
+                "payment_type": tx.payment_type,
+                "amount_inr": round(tx.amount_inr, 2),
+                "provider": tx.provider,
+                "gateway_order_id": tx.gateway_order_id,
+                "gateway_payment_id": tx.gateway_payment_id,
+                "status": tx.status,
+                "receipt_number": tx.receipt_number,
+                "receipt_pdf_url": f"/api/payments/receipt/{tx.receipt_number}/pdf",
+                "created_at": tx.created_at.isoformat() if tx.created_at else None,
+            }
+            for tx in txs
+        ]
+    }
+
+
+@app.get("/api/payments/receipt/{receipt_number}/pdf", tags=["Financials & Payments"])
+def download_payment_receipt_pdf(receipt_number: str, db: Session = Depends(get_db)) -> Response:
+    tx = db.query(PaymentTransaction).filter(PaymentTransaction.receipt_number == receipt_number).first()
+    if not tx:
+        raise HTTPException(status_code=404, detail="Receipt not found")
+    student = db.query(Student).filter(Student.id == tx.student_id).first()
+    pdf_bytes = build_receipt_pdf(tx, student)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{tx.receipt_number}.pdf"'},
+    )
+
+
+@app.get("/api/spaces/seats", tags=["Reading Room & Acquisitions"])
+def get_study_spaces(
+    booking_date: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    sid = current_user.student_id if current_user.role == "STUDENT" else None
+    return list_spaces_overview(db, booking_date=booking_date, student_id=sid)
+
+
+@app.post("/api/spaces/book", tags=["Reading Room & Acquisitions"])
+def book_study_seat(
+    req: SeatBookingRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    target_sid = current_user.student_id if current_user.role == "STUDENT" else req.student_id
+    if not target_sid:
+        raise HTTPException(status_code=400, detail="student_id is required when booking from staff desk")
+    res = book_seat_service(db, seat_id=req.seat_id, student_id=target_sid, booking_date=req.booking_date, slot=req.slot, actor=current_user)
+    return {**res, "spaces": list_spaces_overview(db, booking_date=req.booking_date, student_id=current_user.student_id if current_user.role == "STUDENT" else None)}
+
+
+@app.post("/api/spaces/bookings/{booking_id}/cancel", tags=["Reading Room & Acquisitions"])
+def cancel_study_seat_booking(
+    booking_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = cancel_seat_booking_service(db, booking_id=booking_id, current_user=current_user)
+    return {**res, "spaces": list_spaces_overview(db, student_id=current_user.student_id if current_user.role == "STUDENT" else None)}
+
+
+@app.get("/api/acquisitions", tags=["Reading Room & Acquisitions"])
+def get_acquisitions(
+    _user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    return list_acquisitions_overview(db)
+
+
+@app.post("/api/acquisitions/request", tags=["Reading Room & Acquisitions"])
+def request_acquisition(
+    req: AcquisitionCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = create_acquisition_request_service(
+        db,
+        requester=current_user,
+        title=req.title,
+        author=req.author,
+        department=req.department,
+        estimated_cost_inr=req.estimated_cost_inr,
+        isbn=req.isbn,
+        notes=req.notes,
+    )
+    return {**res, "acquisitions": list_acquisitions_overview(db)}
+
+
+@app.patch("/api/acquisitions/{request_id}", tags=["Reading Room & Acquisitions"])
+def update_acquisition(
+    request_id: int,
+    req: AcquisitionUpdateRequest,
+    current_user: User = Depends(require_roles("ADMIN", "LIBRARIAN")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = update_acquisition_service(
+        db,
+        request_id=request_id,
+        status_val=req.status,
+        vendor_name=req.vendor_name,
+        po_number=req.po_number,
+        estimated_cost_inr=req.estimated_cost_inr,
+        actor=current_user,
+    )
+    return {**res, "acquisitions": list_acquisitions_overview(db)}
 
 
 # Serve Frontend Static Assets with no-cache in dev/demo so browser always gets fresh UI

@@ -1,14 +1,32 @@
-"""Pydantic schemas for request validation across all library and mathematical endpoints."""
+"""Pydantic schemas and input sanitization across all library, enterprise, and math endpoints."""
 
 from __future__ import annotations
 
+import re
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_CTRL_CHAR_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def sanitize_text(value: Optional[str]) -> Optional[str]:
+    """Strip HTML tags and control characters from user-supplied text."""
+    if value is None:
+        return None
+    cleaned = _HTML_TAG_RE.sub("", value)
+    cleaned = _CTRL_CHAR_RE.sub("", cleaned)
+    return cleaned.strip()
 
 
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1, max_length=60)
     password: str = Field(..., min_length=1, max_length=60)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: Optional[str] = None
 
 
 class RegisterRequest(BaseModel):
@@ -18,6 +36,11 @@ class RegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, max_length=60)
     department: str = Field(default="CSE", min_length=2, max_length=50)
     semester: int = Field(default=3, ge=1, le=8)
+
+    @field_validator("username", "email", "full_name", "department")
+    @classmethod
+    def _clean(cls, v: str) -> str:
+        return sanitize_text(v) or ""
 
 
 class AdminUserCreateRequest(BaseModel):
@@ -39,6 +62,26 @@ class RenewActionRequest(BaseModel):
 class FinePayRequest(BaseModel):
     student_id: int = Field(..., ge=1)
     amount: Optional[float] = Field(default=None, gt=0)
+
+
+class PaymentOrderCreateRequest(BaseModel):
+    student_id: int = Field(..., ge=1)
+    amount: Optional[float] = Field(default=None, gt=0)
+    payment_type: str = Field(default="FINE", pattern="^(FINE|LOST_REPLACEMENT)$")
+    provider: str = Field(default="RAZORPAY_TEST", pattern="^(RAZORPAY_TEST|STRIPE_TEST|DESK_CASH)$")
+    borrowing_id: Optional[int] = Field(default=None, ge=1)
+    copy_id: Optional[int] = Field(default=None, ge=1)
+
+
+class PaymentWebhookRequest(BaseModel):
+    gateway_order_id: str = Field(..., min_length=4, max_length=80)
+    gateway_payment_id: str = Field(..., min_length=4, max_length=80)
+    status: str = Field(default="CAPTURED", pattern="^(CAPTURED|FAILED)$")
+
+
+class LostReportRequest(BaseModel):
+    borrowing_id: Optional[int] = Field(default=None, ge=1)
+    notes: Optional[str] = Field(default="Reported lost at desk", max_length=200)
 
 
 class ScanActionRequest(BaseModel):
@@ -67,15 +110,69 @@ class BookCreateRequest(BaseModel):
     total_copies: int = Field(default=3, ge=1, le=50)
     demand_score: int = Field(default=80, ge=1, le=100)
     priority_level: str = Field(default="Core")
+    publisher: Optional[str] = Field(default=None, max_length=120)
+    cover_url: Optional[str] = Field(default=None, max_length=300)
+    summary: Optional[str] = Field(default=None, max_length=1200)
+    eresource_url: Optional[str] = Field(default=None, max_length=350)
+    eresource_format: Optional[str] = Field(default=None, pattern="^(PDF|EPUB|LINK)$")
+    replacement_cost: float = Field(default=550.0, ge=50.0, le=25000.0)
+
+
+class BookCopyCreateRequest(BaseModel):
+    accession_number: Optional[str] = Field(default=None, max_length=40)
+    barcode_id: Optional[str] = Field(default=None, max_length=60)
+    shelf_location: Optional[str] = Field(default=None, max_length=80)
+    condition: str = Field(default="Good", pattern="^(Good|Fair|Damaged)$")
+    status: str = Field(default="Available", pattern="^(Available|Issued|Reserved|In Repair|Lost)$")
+
+
+class BookCopyUpdateRequest(BaseModel):
+    shelf_location: Optional[str] = Field(default=None, max_length=80)
+    condition: Optional[str] = Field(default=None, pattern="^(Good|Fair|Damaged)$")
+    status: Optional[str] = Field(default=None, pattern="^(Available|Issued|Reserved|In Repair|Lost)$")
+
+
+class EresourceAttachRequest(BaseModel):
+    eresource_url: str = Field(..., min_length=4, max_length=350)
+    eresource_format: str = Field(default="PDF", pattern="^(PDF|EPUB|LINK)$")
 
 
 class LibraryActionRequest(BaseModel):
     student_id: int = Field(..., ge=1)
     book_id: int = Field(..., ge=1)
+    copy_id: Optional[int] = Field(default=None, ge=1)
 
 
 class ReturnActionRequest(BaseModel):
     borrowing_id: int = Field(..., ge=1)
+
+
+class SeatBookingRequest(BaseModel):
+    seat_id: int = Field(..., ge=1)
+    booking_date: str = Field(..., min_length=8, max_length=20)
+    slot: str = Field(..., pattern="^(09:00-12:00|12:00-15:00|15:00-18:00)$")
+    student_id: Optional[int] = Field(default=None, ge=1)
+
+
+class AcquisitionCreateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=160)
+    author: str = Field(..., min_length=2, max_length=120)
+    isbn: Optional[str] = Field(default=None, max_length=25)
+    department: str = Field(default="CSE", min_length=2, max_length=50)
+    estimated_cost_inr: float = Field(default=750.0, gt=0, le=50000.0)
+    notes: Optional[str] = Field(default=None, max_length=400)
+
+    @field_validator("title", "author", "notes")
+    @classmethod
+    def _clean(cls, v: Optional[str]) -> Optional[str]:
+        return sanitize_text(v)
+
+
+class AcquisitionUpdateRequest(BaseModel):
+    status: str = Field(..., pattern="^(REQUESTED|APPROVED|ORDERED|RECEIVED|REJECTED)$")
+    vendor_name: Optional[str] = Field(default=None, max_length=120)
+    po_number: Optional[str] = Field(default=None, max_length=50)
+    estimated_cost_inr: Optional[float] = Field(default=None, gt=0, le=50000.0)
 
 
 class LogicEvalRequest(BaseModel):

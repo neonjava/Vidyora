@@ -1,4 +1,4 @@
-"""Full circulation service: issue, return, renewals, fines, overdue sweep, reservations & audit log."""
+"""Full circulation service: copy-aware issue/return, renewals, fines, hold expiration & audit log."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
-from backend.database import AuditLog, Book, Borrowing, Reservation, Student, User
+from backend.database import AuditLog, Book, BookCopy, Borrowing, Reservation, Student, User
 from backend.engines import unit1_logic
 
 settings = get_settings()
@@ -17,6 +17,14 @@ settings = get_settings()
 
 def _ensure_utc(dt: datetime) -> datetime:
     return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def sync_book_copy_counts(db: Session, book: Book) -> None:
+    """Keep Book.total_copies and Book.available_copies synchronized with physical BookCopy rows."""
+    copies = db.query(BookCopy).filter(BookCopy.book_id == book.id).all()
+    if copies:
+        book.total_copies = sum(1 for c in copies if c.status != "Lost")
+        book.available_copies = sum(1 for c in copies if c.status == "Available")
 
 
 def record_audit(
@@ -40,8 +48,16 @@ def record_audit(
     )
 
 
-def issue_facts(db: Session, student: Student, book: Book) -> Dict[str, Any]:
+def issue_facts(db: Session, student: Student, book: Book, target_copy: Optional[BookCopy] = None) -> Dict[str, Any]:
     """The four propositions (P, Q, R, S) behind every issue decision, read from the live database."""
+    has_copies_table = db.query(BookCopy).filter(BookCopy.book_id == book.id).count() > 0
+    if target_copy is None and has_copies_table:
+        target_copy = (
+            db.query(BookCopy)
+            .filter(BookCopy.book_id == book.id, BookCopy.status == "Available")
+            .order_by(BookCopy.id.asc())
+            .first()
+        )
     active_count = (
         db.query(Borrowing)
         .filter(Borrowing.student_id == student.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
@@ -78,7 +94,7 @@ def issue_facts(db: Session, student: Student, book: Book) -> Dict[str, Any]:
     )
 
     p_val = student.is_eligible and (active_count < student.borrow_limit) and (not already_has_book)
-    q_val = book.available_copies > 0
+    q_val = (target_copy is not None) if has_copies_table else (book.available_copies > 0)
     r_val = student.has_overdue or (student.fine_balance > 0)
     s_val = len(waiting_others) > 0 and (own_res is None or waiting_others[0].priority_rank < own_res.priority_rank)
 
@@ -98,25 +114,47 @@ def issue_book_service(
     student_id: int,
     book_id: int,
     actor: Optional[User] = None,
+    copy_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Issue a book copy enforcing Unit 1 propositional logic & reservation queue priority."""
+    """Issue a specific or available BookCopy enforcing Unit 1 logic & waitlist priority."""
     student = db.query(Student).filter(Student.id == student_id).first()
     book = db.query(Book).filter(Book.id == book_id).first()
     if not student or not book:
         raise HTTPException(status_code=404, detail="Student or Book not found")
 
-    facts = issue_facts(db, student, book)
+    target_copy: Optional[BookCopy] = None
+    if copy_id is not None:
+        target_copy = db.query(BookCopy).filter(BookCopy.id == copy_id, BookCopy.book_id == book.id).first()
+        if not target_copy:
+            raise HTTPException(status_code=404, detail="Physical BookCopy not found for this book")
+        if target_copy.status != "Available":
+            raise HTTPException(status_code=400, detail=f"Copy {target_copy.accession_number} status is '{target_copy.status}', not Available")
+    else:
+        target_copy = (
+            db.query(BookCopy)
+            .filter(BookCopy.book_id == book.id, BookCopy.status == "Available")
+            .order_by(BookCopy.id.asc())
+            .first()
+        )
+
+    facts = issue_facts(db, student, book, target_copy)
     active_count, already_has_book, own_res = facts["active_count"], facts["already_has_book"], facts["own_reservation"]
     p_val, q_val, r_val, s_val = facts["p"], facts["q"], facts["r"], facts["s"]
+    has_copies_table = db.query(BookCopy).filter(BookCopy.book_id == book.id).count() > 0
 
     logic_result = unit1_logic.evaluate_rules(p=p_val, q=q_val, r=r_val, s=s_val, action="ISSUE")
 
     issued = False
+    issued_copy_acc = None
     if logic_result["decisions"]["can_issue"]:
         now = datetime.now(timezone.utc)
+        if target_copy:
+            target_copy.status = "Issued"
+            issued_copy_acc = target_copy.accession_number
         loan = Borrowing(
             student_id=student.id,
             book_id=book.id,
+            copy_id=target_copy.id if target_copy else None,
             issued_at=now,
             due_at=now + timedelta(days=settings.loan_days),
             status="ACTIVE",
@@ -124,21 +162,25 @@ def issue_book_service(
             max_renewals=settings.max_renewals,
         )
         db.add(loan)
-        book.available_copies -= 1
+        if has_copies_table:
+            sync_book_copy_counts(db, book)
+        else:
+            book.available_copies -= 1
         if own_res is not None:
             own_res.status = "FULFILLED"
         db.flush()
+        copy_note = f" [Copy {issued_copy_acc}]" if issued_copy_acc else ""
         record_audit(
             db,
             actor,
             "ISSUE_BOOK",
             "borrowing",
             str(loan.id),
-            f"Issued '{book.title}' to {student.usn} (due {loan.due_at.date()}).",
+            f"Issued '{book.title}'{copy_note} to {student.usn} (due {loan.due_at.date()}).",
         )
         db.commit()
         issued = True
-        message = f"Issued '{book.title}' to {student.name} ({student.usn}) via Unit 1 Modus Ponens verification."
+        message = f"Issued '{book.title}'{copy_note} to {student.name} ({student.usn}) via Unit 1 Modus Ponens."
     else:
         reasons = []
         if already_has_book:
@@ -167,6 +209,7 @@ def issue_book_service(
     return {
         "success": issued,
         "message": message,
+        "copy_accession": issued_copy_acc,
         "logic_evaluation": logic_result,
         "context": {
             "p_val": p_val,
@@ -182,7 +225,7 @@ def issue_book_service(
 
 
 def return_book_service(db: Session, borrowing_id: int, actor: Optional[User] = None) -> Dict[str, Any]:
-    """Process book return, assess overdue fines if past due, and notify next waiter."""
+    """Process book return, restore physical BookCopy status, assess overdue fines, and notify waiter."""
     borrowing = db.query(Borrowing).filter(Borrowing.id == borrowing_id).first()
     if not borrowing:
         raise HTTPException(status_code=404, detail="Borrowing record not found")
@@ -200,8 +243,19 @@ def return_book_service(db: Session, borrowing_id: int, actor: Optional[User] = 
     borrowing.status = "RETURNED"
     borrowing.returned_at = now
     borrowing.fine_amount = assessed_fine
+
+    copy_acc = None
+    if borrowing.copy_id:
+        copy = db.query(BookCopy).filter(BookCopy.id == borrowing.copy_id).first()
+        if copy:
+            if copy.status != "Lost":
+                copy.status = "Available"
+            copy_acc = copy.accession_number
     if book:
-        book.available_copies = min(book.total_copies, book.available_copies + 1)
+        if db.query(BookCopy).filter(BookCopy.book_id == book.id).count() > 0:
+            sync_book_copy_counts(db, book)
+        else:
+            book.available_copies = min(book.total_copies, book.available_copies + 1)
 
     db.flush()
 
@@ -229,6 +283,7 @@ def return_book_service(db: Session, borrowing_id: int, actor: Optional[User] = 
         if waiter:
             res_note = f" Waitlist Rank #1 ({waiter.name}) can now be issued this copy."
 
+    copy_note = f" [Copy {copy_acc}]" if copy_acc else ""
     fine_note = f" Assessed overdue fine: ₹{assessed_fine:.0f}." if assessed_fine > 0 else ""
     record_audit(
         db,
@@ -236,14 +291,15 @@ def return_book_service(db: Session, borrowing_id: int, actor: Optional[User] = 
         "RETURN_BOOK",
         "borrowing",
         str(borrowing.id),
-        f"Returned '{book.title if book else borrowing.book_id}' for {student.usn if student else borrowing.student_id}.{fine_note}",
+        f"Returned '{book.title if book else borrowing.book_id}'{copy_note} for {student.usn if student else borrowing.student_id}.{fine_note}",
     )
     db.commit()
 
     logic_result = unit1_logic.evaluate_rules(p=True, q=True, r=False, s=bool(next_res), action="RETURN")
     return {
         "success": True,
-        "message": f"Returned '{book.title if book else 'Book'}'.{fine_note}{res_note}",
+        "message": f"Returned '{book.title if book else 'Book'}'{copy_note}.{fine_note}{res_note}",
+        "copy_accession": copy_acc,
         "assessed_fine_inr": assessed_fine,
         "remaining_overdue": remaining_overdue,
         "logic_evaluation": logic_result,
@@ -389,3 +445,26 @@ def sweep_overdues_service(db: Session, actor: Optional[User] = None) -> Dict[st
         "total_overdue": total_overdue,
         "affected_students": len(student_overdue_days),
     }
+
+
+def expire_stale_holds_service(db: Session, actor: Optional[User] = None) -> Dict[str, Any]:
+    """Expire WAITING reservations past hold_expires_at (default 48h) so unclaimed holds release cleanly."""
+    now = datetime.now(timezone.utc)
+    waiting = db.query(Reservation).filter(Reservation.status == "WAITING").all()
+    expired_count = 0
+    for res in waiting:
+        cutoff = _ensure_utc(res.hold_expires_at) if res.hold_expires_at else (_ensure_utc(res.reserved_at) + timedelta(hours=settings.hold_expiry_hours))
+        if now > cutoff:
+            res.status = "EXPIRED"
+            expired_count += 1
+    if expired_count > 0:
+        record_audit(
+            db,
+            actor,
+            "EXPIRE_HOLDS",
+            "reservations",
+            "waitlist",
+            f"Auto-expired {expired_count} unclaimed reservation(s) past {settings.hold_expiry_hours}h hold window.",
+        )
+        db.commit()
+    return {"success": True, "holds_expired": expired_count, "hold_expiry_hours": settings.hold_expiry_hours}
