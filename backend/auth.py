@@ -1,47 +1,95 @@
-"""JWT authentication and Role-Based Access Control (ADMIN, LIBRARIAN, STUDENT)."""
+"""JWT authentication (Access + Refresh tokens), revocation, RBAC & SlowAPI rate limiting."""
 
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional, Set
 
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
-from backend.database import User, get_db, verify_password
+from backend.database import RevokedToken, User, get_db, verify_password
 
 settings = get_settings()
 bearer_scheme = HTTPBearer(auto_error=False)
 REVOKED_TOKENS: Set[str] = set()
+limiter = Limiter(key_func=get_remote_address, enabled=settings.rate_limit_enabled)
 
 
 def create_access_token(user: User) -> str:
-    """Issue an HS256 JWT containing user identity and role claims."""
+    """Issue a short-lived HS256 JWT access token with unique jti."""
     now = datetime.now(timezone.utc)
     payload = {
         "sub": user.username,
         "uid": user.id,
         "role": user.role,
         "student_id": user.student_id,
+        "type": "access",
+        "jti": uuid.uuid4().hex,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.access_token_expire_minutes)).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def decode_access_token(token: str) -> dict:
-    """Decode and validate an HS256 JWT."""
+def create_refresh_token(user: User) -> str:
+    """Issue a longer-lived HS256 refresh token stored in an HTTP-only cookie."""
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": user.username,
+        "uid": user.id,
+        "type": "refresh",
+        "jti": uuid.uuid4().hex,
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(days=settings.refresh_token_expire_days)).timestamp()),
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def revoke_token_entry(db: Session, raw_token: str, token_type: str = "ACCESS") -> None:
+    """Revoke raw JWT + jti in both memory cache and persistent revoked_tokens table."""
+    REVOKED_TOKENS.add(raw_token)
+    try:
+        payload = jwt.decode(raw_token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm], options={"verify_exp": False})
+        jti = payload.get("jti")
+        if jti:
+            REVOKED_TOKENS.add(jti)
+            if not db.query(RevokedToken).filter(RevokedToken.token_jti == jti).first():
+                db.add(RevokedToken(token_jti=jti, token_type=token_type.upper()))
+                db.commit()
+    except Exception:
+        pass
+
+
+def decode_access_token(token: str, expected_type: str = "access", db: Optional[Session] = None) -> dict:
+    """Decode and validate an HS256 JWT (access or refresh) enforcing revocation."""
     if token in REVOKED_TOKENS:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been logged out")
     try:
-        return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+        payload = jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token expired") from exc
     except jwt.InvalidTokenError as exc:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid authentication token") from exc
+
+    tok_type = payload.get("type", "access")
+    if tok_type != expected_type:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Expected {expected_type} token")
+
+    jti = payload.get("jti")
+    if jti:
+        if jti in REVOKED_TOKENS:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been logged out")
+        if db is not None and db.query(RevokedToken).filter(RevokedToken.token_jti == jti).first():
+            REVOKED_TOKENS.add(jti)
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has been logged out")
+    return payload
 
 
 def authenticate_user(db: Session, username: str, password: str) -> Optional[User]:
@@ -64,7 +112,7 @@ def get_current_user(
     """Resolve authenticated User from Authorization: Bearer <jwt>."""
     if credentials is None or not credentials.credentials:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    payload = decode_access_token(credentials.credentials)
+    payload = decode_access_token(credentials.credentials, expected_type="access", db=db)
     username = payload.get("sub")
     if not username:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject")

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Intelligent Library Management System</title>
-  <link rel="stylesheet" href="/static/styles.css?v=4.0.0" />
+  <link rel="stylesheet" href="/static/styles.css?v=5.0.0" />
 </head>
 <body>
   <canvas id="leaves" aria-hidden="true"></canvas>
@@ -37,6 +37,14 @@
             <div><strong>Clear Shelf Navigation</strong>Locate exact book wings across the campus reading hall and math/CS stacks.</div>
           </li>
         </ul>
+        <details style="margin-top:0.2rem;">
+          <summary>Public OPAC (Guest Catalog Search — No Login)</summary>
+          <div style="display:flex;gap:0.45rem;margin-top:0.6rem;">
+            <input type="text" id="opac-query" placeholder="Search title, author, or ISBN..." />
+            <button type="button" id="btn-opac-search" class="btn btn-primary btn-sm">Search</button>
+          </div>
+          <div class="table-box" id="opac-results" style="margin-top:0.55rem;max-height:175px;"></div>
+        </details>
       </aside>
 
       <div class="login-card" id="login-card">
@@ -215,6 +223,24 @@
           </div>
         </div>
 
+        <div class="two-col">
+          <div class="card">
+            <h3>Midnight Scheduler &amp; Hold Expiration</h3>
+            <div class="btn-row" style="margin-top:0;">
+              <button id="btn-run-scheduler" class="btn btn-primary" type="button">Run Nightly Job Now</button>
+            </div>
+            <div id="scheduler-feedback" class="alert hidden" style="margin-bottom:0.7rem;"></div>
+            <div id="admin-scheduler-status"></div>
+          </div>
+
+          <div class="card">
+            <h3>Department Budgets &amp; Acquisitions</h3>
+            <div id="acq-feedback" class="alert hidden" style="margin-bottom:0.7rem;"></div>
+            <div class="table-box" id="admin-budgets-table" style="margin-bottom:0.7rem;"></div>
+            <div class="table-box" id="admin-acquisitions-table"></div>
+          </div>
+        </div>
+
         <div class="card">
           <h3>Immutable Audit Log</h3>
           <div class="table-box" id="admin-audit-table"></div>
@@ -286,6 +312,51 @@
           <h3>Hybrid AI Recommendations for You (Content + Collaborative Filtering)</h3>
           <div class="table-box" id="stu-recommendations-table"></div>
         </div>
+
+        <div class="two-col">
+          <div class="card">
+            <h3>Online Fine Payments &amp; PDF Receipts</h3>
+            <div id="stu-payment-actions" class="btn-row" style="margin-top:0;"></div>
+            <div id="stu-payment-feedback" class="alert hidden" style="margin-bottom:0.7rem;"></div>
+            <div class="table-box" id="stu-payments-table"></div>
+          </div>
+
+          <div class="card">
+            <h3>Reading Room &amp; Study Pod Booking</h3>
+            <div class="simple-grid" style="margin-bottom:0.65rem;">
+              <label>Date <input type="date" id="stu-seat-date" /></label>
+              <label>Slot
+                <select id="stu-seat-slot">
+                  <option value="09:00-12:00">09:00–12:00</option>
+                  <option value="12:00-15:00">12:00–15:00</option>
+                  <option value="15:00-18:00">15:00–18:00</option>
+                </select>
+              </label>
+              <label>Seat / Pod <select id="stu-seat-select"></select></label>
+              <div style="display:flex;align-items:flex-end;">
+                <button id="btn-book-seat" class="btn btn-primary" type="button">Book Seat</button>
+              </div>
+            </div>
+            <div id="stu-seat-feedback" class="alert hidden" style="margin-bottom:0.65rem;"></div>
+            <div class="table-box" id="stu-seat-bookings-table"></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Request a New Book (Acquisitions)</h3>
+          <form id="stu-acq-form" class="simple-grid">
+            <label>Book Title <input type="text" id="stu-acq-title" placeholder="Operating Systems: Three Easy Pieces" required /></label>
+            <label>Author <input type="text" id="stu-acq-author" placeholder="Remzi Arpaci-Dusseau" required /></label>
+            <label>ISBN (optional) <input type="text" id="stu-acq-isbn" placeholder="978-1985086593" /></label>
+            <label>Department <input type="text" id="stu-acq-dept" value="CSE" required /></label>
+            <label>Est. Price (INR) <input type="number" id="stu-acq-cost" value="850" min="50" /></label>
+            <div style="display:flex;align-items:flex-end;">
+              <button type="submit" class="btn btn-outline">Submit Request</button>
+            </div>
+          </form>
+          <div id="stu-acq-feedback" class="alert hidden" style="margin-top:0.65rem;"></div>
+          <div class="table-box" id="stu-acq-table" style="margin-top:0.7rem;"></div>
+        </div>
       </section>
 
       <section id="tab-student-browse" class="panel">
@@ -338,6 +409,7 @@
             <div class="stack">
               <label>Student <select id="circ-student"></select></label>
               <label>Book <select id="circ-book"></select></label>
+              <label>Physical Copy Accession (auto or pick specific copy) <select id="circ-copy"><option value="">Auto-select first available copy</option></select></label>
             </div>
             <div class="btn-row">
               <button id="btn-issue-book" class="btn btn-primary" type="button">Issue Book</button>
@@ -392,15 +464,21 @@
           </div>
 
           <div class="card">
-            <h3>Book Catalog &amp; Bulk CSV Import</h3>
+            <h3>Book Catalog, Copy Assets &amp; ISBN Auto-Fetch</h3>
             <input type="text" id="book-search" placeholder="Search title, author, ISBN, or category..." style="width:100%;margin-bottom:0.65rem;" />
             <div class="table-box" id="books-table"></div>
+            <div id="copy-inventory-panel" class="hidden" style="margin-top:0.85rem;"></div>
             <details>
-              <summary>+ Add Book or Bulk Import CSV</summary>
-              <form id="add-book-form" class="simple-grid" style="margin-top:0.7rem;">
-                <label>ISBN <input type="text" id="new-bk-isbn" placeholder="978-0123456789" required /></label>
+              <summary>+ Add Book (with ISBN Auto-Fetch) or Bulk CSV</summary>
+              <div class="btn-row" style="margin-top:0.65rem;margin-bottom:0.2rem;">
+                <button id="btn-isbn-fetch" class="btn btn-outline btn-sm" type="button">Auto-Fetch Metadata from ISBN (Open Library / Google Books)</button>
+                <span id="isbn-fetch-status" class="muted small"></span>
+              </div>
+              <form id="add-book-form" class="simple-grid" style="margin-top:0.5rem;">
+                <label>ISBN <input type="text" id="new-bk-isbn" placeholder="978-0131103627" required /></label>
                 <label>Title <input type="text" id="new-bk-title" placeholder="Concrete Mathematics" required /></label>
                 <label>Author <input type="text" id="new-bk-author" placeholder="Ronald Graham" required /></label>
+                <label>Publisher <input type="text" id="new-bk-publisher" placeholder="Addison-Wesley" /></label>
                 <label>Category
                   <select id="new-bk-cat">
                     <option value="CAT-GEN">CAT-GEN</option>
@@ -423,6 +501,8 @@
                     <option value="Archive">Archive</option>
                   </select>
                 </label>
+                <label>Replacement Cost (INR) <input type="number" id="new-bk-cost" value="550" min="50" /></label>
+                <label>E-Resource Link / PDF URL <input type="url" id="new-bk-eresource" placeholder="https://..." /></label>
                 <div style="display:flex;align-items:flex-end;">
                   <button type="submit" class="btn btn-primary">Add Book</button>
                 </div>
@@ -701,6 +781,6 @@
     </main>
   </div>
 
-  <script src="/static/app.js?v=4.0.0"></script>
+  <script src="/static/app.js?v=5.0.0"></script>
 </body>
 </html>

@@ -7,6 +7,8 @@ const state = {
   studentDash: null,
   bookQuery: "",
   stuBookQuery: "",
+  fetchedBookMeta: null,
+  selectedCopyBookId: null,
 };
 
 const PALETTE = {
@@ -42,8 +44,8 @@ function updateLiveTraceBadge(trace) {
   el.classList.remove("hidden");
 }
 
-async function api(method, url, body = null) {
-  const opts = { method, headers: {} };
+async function api(method, url, body = null, _retried = false) {
+  const opts = { method, headers: {}, credentials: "same-origin" };
   if (state.token) {
     opts.headers["Authorization"] = `Bearer ${state.token}`;
   }
@@ -52,6 +54,15 @@ async function api(method, url, body = null) {
     opts.body = JSON.stringify(body);
   }
   const res = await fetch(url, opts);
+  if (res.status === 401 && !_retried && !url.includes("/api/auth/login") && !url.includes("/api/auth/refresh")) {
+    const refRes = await fetch("/api/auth/refresh", { method: "POST", credentials: "same-origin" });
+    if (refRes.ok) {
+      const refData = await refRes.json();
+      state.token = refData.token;
+      localStorage.setItem("lib_token", refData.token);
+      return api(method, url, body, true);
+    }
+  }
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || `Error ${res.status}`);
   if (data._backend_trace) updateLiveTraceBadge(data._backend_trace);
@@ -215,6 +226,17 @@ function showApp(user) {
 
   document.getElementById("login-screen").classList.add("hidden");
   document.getElementById("app-shell").classList.remove("hidden");
+  [
+    "stu-payment-feedback",
+    "stu-seat-feedback",
+    "stu-acq-feedback",
+    "stu-action-feedback",
+    "stu-browse-feedback",
+    "admin-feedback",
+    "scheduler-feedback",
+    "acq-feedback",
+    "notif-feedback",
+  ].forEach((id) => document.getElementById(id)?.classList.add("hidden"));
   switchTab(isAdmin ? "admin-console" : isStudent ? "student-home" : "overview");
 }
 
@@ -297,11 +319,115 @@ async function handleLogout() {
 // =========================================================================
 // STUDENT PORTAL
 // =========================================================================
+async function loadPublicOpac(q = "") {
+  const box = document.getElementById("opac-results");
+  if (!box) return;
+  try {
+    const res = await fetch(`/api/opac/catalog?q=${encodeURIComponent(q)}`).then((r) => r.json());
+    const books = res.books || [];
+    box.innerHTML = books.length
+      ? `<table><thead><tr><th>Title</th><th>Stock</th><th>Wing</th></tr></thead><tbody>${books
+          .map(
+            (b) => `<tr>
+              <td><strong>${esc(b.title)}</strong><div class="small muted">${esc(b.author)}${b.eresource_url ? ` · <a href="${esc(b.eresource_url)}" target="_blank" rel="noopener">${esc(b.eresource_format || "Digital")}</a>` : ""}</div></td>
+              <td>${b.available_copies > 0 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>` : `<span class="pill pill-err">0/${b.total_copies}</span>`}</td>
+              <td class="small">${esc(b.section)}</td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`
+      : `<div class="alert muted">No matching titles found in Public OPAC.</div>`;
+  } catch (err) {
+    box.innerHTML = `<div class="alert alert-err">${esc(err.message)}</div>`;
+  }
+}
+
 async function loadStudentDashboard() {
   if (!state.user || !state.user.student_id) return;
   const data = await api("GET", `/api/library/student-dashboard/${state.user.student_id}`);
   state.studentDash = data;
   renderStudentDashboard(data);
+  await loadStudentEnterpriseModules();
+}
+
+async function loadStudentEnterpriseModules() {
+  if (!state.user || !state.user.student_id) return;
+  const dateInput = document.getElementById("stu-seat-date");
+  if (dateInput && !dateInput.value) {
+    dateInput.value = new Date().toISOString().slice(0, 10);
+  }
+  const targetDate = dateInput?.value || new Date().toISOString().slice(0, 10);
+  try {
+    const [payRes, spaceRes, acqRes] = await Promise.all([
+      api("GET", "/api/payments/history"),
+      api("GET", `/api/spaces/seats?booking_date=${encodeURIComponent(targetDate)}`),
+      api("GET", "/api/acquisitions"),
+    ]);
+
+    const txs = payRes.transactions || [];
+    const stuFine = Number(state.studentDash?.kpis?.pending_fine_inr || 0);
+    const payActs = document.getElementById("stu-payment-actions");
+    if (payActs) {
+      payActs.innerHTML =
+        stuFine > 0
+          ? `<button class="btn btn-primary btn-sm" type="button" onclick="payFineOnline('RAZORPAY_TEST')">Pay ₹${stuFine} (Razorpay Test)</button>
+             <button class="btn btn-outline btn-sm" type="button" onclick="payFineOnline('STRIPE_TEST')">Pay ₹${stuFine} (Stripe Test)</button>`
+          : `<span class="pill pill-ok">No pending fines due</span>`;
+    }
+    const payTbl = document.getElementById("stu-payments-table");
+    if (payTbl) {
+      payTbl.innerHTML = txs.length
+        ? `<table><thead><tr><th>Receipt</th><th>Type</th><th>Amount</th><th>Status</th><th>PDF</th></tr></thead><tbody>${txs
+            .map(
+              (tx) => `<tr>
+                <td><code>${esc(tx.receipt_number)}</code></td>
+                <td class="small">${esc(tx.payment_type)} · ${esc(tx.provider)}</td>
+                <td>₹${tx.amount_inr}</td>
+                <td><span class="pill ${tx.status === "CAPTURED" ? "pill-ok" : "pill-warn"}">${esc(tx.status)}</span></td>
+                <td><a class="btn btn-sm btn-light" href="${esc(tx.receipt_pdf_url)}" target="_blank" rel="noopener">Receipt PDF</a></td>
+              </tr>`
+            )
+            .join("")}</tbody></table>`
+        : `<div class="alert muted">No fine/replacement receipts recorded yet.</div>`;
+    }
+
+    const seatSel = document.getElementById("stu-seat-select");
+    if (seatSel) {
+      seatSel.innerHTML = (spaceRes.seats || [])
+        .map((st) => `<option value="${st.id}">${esc(st.code)} — ${esc(st.zone)} (${st.seat_type === "DISCUSSION_ROOM" ? "Pod · 6 seats" : "Quiet Desk"})</option>`)
+        .join("");
+    }
+    const bookTbl = document.getElementById("stu-seat-bookings-table");
+    if (bookTbl) {
+      const bks = spaceRes.bookings || [];
+      bookTbl.innerHTML = bks.length
+        ? `<table><thead><tr><th>Seat</th><th>Date &amp; Slot</th><th>Status</th><th>Action</th></tr></thead><tbody>${bks
+            .map(
+              (b) => `<tr>
+                <td><strong>${esc(b.seat_code)}</strong><div class="small muted">${esc(b.zone)}</div></td>
+                <td class="small">${esc(b.booking_date)} · ${esc(b.slot)}</td>
+                <td><span class="pill ${b.status === "CONFIRMED" ? "pill-ok" : "pill-err"}">${esc(b.status)}</span></td>
+                <td>${b.status === "CONFIRMED" ? `<button class="btn btn-sm btn-light" type="button" onclick="cancelSeatBooking(${b.id})">Cancel</button>` : "—"}</td>
+              </tr>`
+            )
+            .join("")}</tbody></table>`
+        : `<div class="alert muted">No room/seat bookings yet.</div>`;
+    }
+
+    const acqTbl = document.getElementById("stu-acq-table");
+    if (acqTbl) {
+      const reqs = acqRes.requests || [];
+      acqTbl.innerHTML = reqs.length
+        ? `<table><thead><tr><th>Title</th><th>Dept</th><th>Est.</th><th>PO #</th><th>Status</th></tr></thead><tbody>${reqs
+            .slice(0, 8)
+            .map(
+              (r) => `<tr><td><strong>${esc(r.title)}</strong><div class="small muted">${esc(r.author)}</div></td><td>${esc(r.department)}</td><td>₹${r.estimated_cost_inr}</td><td>${r.po_number ? `<code>${esc(r.po_number)}</code>` : "—"}</td><td><span class="pill pill-info">${esc(r.status)}</span></td></tr>`
+            )
+            .join("")}</tbody></table>`
+        : `<div class="alert muted">No purchase requests submitted yet.</div>`;
+    }
+  } catch (err) {
+    console.warn("Student enterprise load error:", err);
+  }
 }
 
 function renderStudentBooks(books) {
@@ -332,12 +458,15 @@ function renderStudentBooks(books) {
             } else {
               actBtn = `<button class="btn btn-sm btn-outline" onclick="studentBorrowOrReserve(${b.id}, false)">Reserve</button>`;
             }
+            const eBtn = b.eresource_url
+              ? ` <a class="btn btn-sm btn-light" href="${esc(b.eresource_url)}" target="_blank" rel="noopener">${esc(b.eresource_format || "PDF")}</a>`
+              : "";
             return `
               <tr>
-                <td><strong>${esc(b.title)}</strong>${b.match_reason ? ` <span class="pill pill-info">${esc(b.match_reason)}</span>` : ""}<div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
+                <td><strong>${esc(b.title)}</strong>${b.match_reason ? ` <span class="pill pill-info">${esc(b.match_reason)}</span>` : ""}<div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code>${b.publisher ? ` · ${esc(b.publisher)}` : ""}</div></td>
                 <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
                 <td>${b.available_copies > 0 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>` : `<span class="pill pill-err">Out of stock</span>`}</td>
-                <td>${actBtn}</td>
+                <td style="white-space:nowrap;">${actBtn}${eBtn}</td>
               </tr>
             `;
           })
@@ -379,11 +508,11 @@ function renderStudentDashboard(data) {
             .map(
               (br) => `
             <tr>
-              <td><strong>${esc(br.book_title)}</strong></td>
+              <td><strong>${esc(br.book_title)}</strong>${br.copy_accession ? ` <span class="pill pill-info">${esc(br.copy_accession)}</span>` : ""}</td>
               <td>${fmtDate(br.due_at)}</td>
               <td>${br.renewals_count ?? 0}/${br.max_renewals ?? 2}</td>
-              <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
-              <td>${br.status === "ACTIVE" ? `<button class="btn btn-sm btn-outline" onclick="renewBook(${br.id}, true)">Renew</button>` : "—"}</td>
+              <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" || br.status === "LOST" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
+              <td style="white-space:nowrap;">${br.status === "ACTIVE" ? `<button class="btn btn-sm btn-outline" onclick="renewBook(${br.id}, true)">Renew</button>` : ""}${br.copy_id && (br.status === "ACTIVE" || br.status === "OVERDUE") ? ` <button class="btn btn-sm btn-light" onclick="reportLostCopy(${br.copy_id}, ${br.id}, true)">Lost</button>` : br.status !== "ACTIVE" ? "—" : ""}</td>
             </tr>
           `
             )
@@ -494,6 +623,79 @@ window.cancelReservation = async function (reservation_id) {
   await loadStudentDashboard();
 };
 
+window.payFineOnline = async function (provider = "RAZORPAY_TEST") {
+  if (!state.user || !state.user.student_id) return;
+  const fb = document.getElementById("stu-payment-feedback");
+  try {
+    const order = await api("POST", "/api/payments/create-order", {
+      student_id: state.user.student_id,
+      payment_type: "FINE",
+      provider,
+    });
+    const wh = order.test_webhook_payload;
+    const capRes = await fetch("/api/payments/webhook", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Webhook-Signature": wh.signature,
+      },
+      body: JSON.stringify({
+        gateway_order_id: wh.gateway_order_id,
+        gateway_payment_id: wh.gateway_payment_id,
+        status: wh.status,
+      }),
+    }).then((r) => r.json());
+    if (fb) {
+      fb.className = "alert alert-ok";
+      fb.innerHTML = `${esc(capRes.message)} <a href="${esc(capRes.receipt_pdf_url)}" target="_blank" rel="noopener"><strong>Download PDF Receipt</strong></a>`;
+      fb.classList.remove("hidden");
+    }
+    await loadStudentDashboard();
+  } catch (err) {
+    if (fb) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+      fb.classList.remove("hidden");
+    }
+  }
+};
+
+window.cancelSeatBooking = async function (bookingId) {
+  const fb = document.getElementById("stu-seat-feedback");
+  try {
+    const res = await api("POST", `/api/spaces/bookings/${bookingId}/cancel`, {});
+    if (fb) {
+      fb.className = "alert alert-warn";
+      fb.textContent = res.message;
+      fb.classList.remove("hidden");
+    }
+    await loadStudentEnterpriseModules();
+  } catch (err) {
+    if (fb) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+      fb.classList.remove("hidden");
+    }
+  }
+};
+
+window.reportLostCopy = async function (copyId, borrowingId, fromStudent = false) {
+  const res = await api("POST", `/api/library/copies/${copyId}/report-lost`, { borrowing_id: borrowingId, notes: "Reported via portal" });
+  const fbId = fromStudent ? "stu-action-feedback" : "circ-feedback";
+  const fb = document.getElementById(fbId);
+  if (fb) {
+    fb.className = "alert alert-warn";
+    fb.textContent = res.message;
+    fb.classList.remove("hidden");
+  }
+  if (fromStudent) {
+    await loadStudentDashboard();
+  } else {
+    state.overview = res.overview;
+    renderOverview(res.overview);
+  }
+};
+
 // =========================================================================
 // LIBRARY DESK (LIBRARIAN)
 // =========================================================================
@@ -517,13 +719,13 @@ function renderBooksTable(books) {
 
   document.getElementById("books-table").innerHTML = `
     <table>
-      <thead><tr><th>Title &amp; Author</th><th>Category</th><th>Priority</th><th>Available</th></tr></thead>
+      <thead><tr><th>Title &amp; Author</th><th>Category</th><th>Priority</th><th>Available</th><th>Copies / QR</th></tr></thead>
       <tbody>
         ${filtered
           .map(
             (b) => `
           <tr>
-            <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code></div></td>
+            <td><strong>${esc(b.title)}</strong><div class="muted small">${esc(b.author)} · <code>${esc(b.isbn)}</code>${b.eresource_url ? ` · <a href="${esc(b.eresource_url)}" target="_blank" rel="noopener">${esc(b.eresource_format || "Digital")}</a>` : ""}</div></td>
             <td><span class="pill pill-info">${esc(b.category_code)}</span></td>
             <td><span class="pill pill-warn">${esc(b.priority_level)}</span></td>
             <td>${
@@ -531,6 +733,7 @@ function renderBooksTable(books) {
                 ? `<span class="pill pill-ok">${b.available_copies}/${b.total_copies}</span>`
                 : `<span class="pill pill-err">0/${b.total_copies}</span>`
             }</td>
+            <td><button class="btn btn-sm btn-outline" type="button" onclick="inspectBookCopies(${b.id})">Copies</button></td>
           </tr>
         `
           )
@@ -539,6 +742,95 @@ function renderBooksTable(books) {
     </table>
   `;
 }
+
+function updateCirculationCopiesDropdown() {
+  const sel = document.getElementById("circ-copy");
+  const bookId = Number(document.getElementById("circ-book")?.value);
+  if (!sel || !state.overview) return;
+  const availCopies = (state.overview.copies || []).filter((c) => c.book_id === bookId && c.status === "Available");
+  sel.innerHTML =
+    `<option value="">Auto-select first available copy (${availCopies.length} free)</option>` +
+    availCopies
+      .map((c) => `<option value="${c.id}">${esc(c.accession_number)} (${esc(c.barcode_id)}) · ${esc(c.shelf_location)}</option>`)
+      .join("");
+}
+
+window.inspectBookCopies = function (bookId) {
+  state.selectedCopyBookId = bookId;
+  const panel = document.getElementById("copy-inventory-panel");
+  if (!panel || !state.overview) return;
+  const bk = (state.overview.books || []).find((b) => b.id === bookId);
+  const copies = (state.overview.copies || []).filter((c) => c.book_id === bookId);
+  panel.classList.remove("hidden");
+  panel.innerHTML = `
+    <div class="subcard">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:0.6rem;flex-wrap:wrap;margin-bottom:0.55rem;">
+        <h4 style="margin:0;">Physical Copy Inventory — ${esc(bk ? bk.title : "Book #" + bookId)} (${copies.length})</h4>
+        <div>
+          <button class="btn btn-sm btn-primary" type="button" onclick="addPhysicalCopy(${bookId})">+ Add Copy</button>
+          <button class="btn btn-sm btn-light" type="button" onclick="document.getElementById('copy-inventory-panel').classList.add('hidden')">Close</button>
+        </div>
+      </div>
+      <div class="table-box">
+        <table>
+          <thead><tr><th>Accession #</th><th>Barcode</th><th>Shelf</th><th>Status</th><th>Update / QR</th></tr></thead>
+          <tbody>
+            ${copies
+              .map(
+                (cp) => `<tr>
+                  <td><code>${esc(cp.accession_number)}</code></td>
+                  <td class="small"><code>${esc(cp.barcode_id)}</code></td>
+                  <td class="small">${esc(cp.shelf_location)}</td>
+                  <td>
+                    <select class="compact-select" onchange="updateCopyStatus(${cp.id}, this.value)">
+                      ${["Available", "Issued", "Reserved", "In Repair", "Lost"]
+                        .map((st) => `<option value="${st}" ${cp.status === st ? "selected" : ""}>${st}</option>`)
+                        .join("")}
+                    </select>
+                  </td>
+                  <td style="white-space:nowrap;">
+                    <button class="btn btn-sm btn-outline" type="button" onclick="previewCopyQr(${cp.id}, '${esc(cp.accession_number)}')">Copy QR</button>
+                  </td>
+                </tr>`
+              )
+              .join("")}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+};
+
+window.addPhysicalCopy = async function (bookId) {
+  const res = await api("POST", `/api/library/books/${bookId}/copies`, {});
+  state.overview = res.overview;
+  renderOverview(res.overview);
+  inspectBookCopies(bookId);
+};
+
+window.updateCopyStatus = async function (copyId, statusVal) {
+  const res = await api("PATCH", `/api/library/copies/${copyId}`, { status: statusVal });
+  state.overview = res.overview;
+  renderOverview(res.overview);
+  if (state.selectedCopyBookId) inspectBookCopies(state.selectedCopyBookId);
+};
+
+window.previewCopyQr = async function (copyId, accNo) {
+  const r = await fetch(`/api/library/copies/${copyId}/qr`);
+  const svg = await r.text();
+  const area = document.getElementById("qr-preview-area");
+  if (!area) return;
+  area.innerHTML = `
+    <div class="qr-preview-box">
+      ${svg}
+      <div class="small"><strong>Copy ${esc(accNo)}</strong></div>
+      <code>LIB-COPY:${copyId}:${esc(accNo)}</code>
+    </div>
+  `;
+  const det = area.closest("details");
+  if (det) det.open = true;
+  area.scrollIntoView({ behavior: "smooth", block: "nearest" });
+};
 
 function renderOverview(data) {
   const k = data.kpis;
@@ -560,22 +852,24 @@ function renderOverview(data) {
   document.getElementById("circ-book").innerHTML = data.books
     .map((b) => `<option value="${b.id}">${esc(b.title)} (${b.available_copies} avail)</option>`)
     .join("");
+  updateCirculationCopiesDropdown();
 
   document.getElementById("borrowings-table").innerHTML = `
     <table>
-      <thead><tr><th>Student</th><th>Book</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Student</th><th>Book / Copy</th><th>Due</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
         ${data.borrowings
           .map(
             (br) => `
           <tr>
             <td>${esc(br.student_name)}</td>
-            <td>${esc(br.book_title)}</td>
+            <td>${esc(br.book_title)}${br.copy_accession ? ` <span class="pill pill-info">${esc(br.copy_accession)}</span>` : ""}</td>
             <td class="small">${new Date(br.due_at).toLocaleDateString()}</td>
-            <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
+            <td><span class="pill ${br.status === "RETURNED" ? "pill-ok" : br.status === "OVERDUE" || br.status === "LOST" ? "pill-err" : "pill-warn"}">${esc(br.status)}</span></td>
             <td style="white-space:nowrap;">
-              ${br.status !== "RETURNED" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}
+              ${br.status !== "RETURNED" && br.status !== "LOST" ? `<button class="btn btn-sm btn-outline" onclick="returnBook(${br.id})">Return</button>` : "—"}
               ${br.status === "ACTIVE" ? ` <button class="btn btn-sm btn-light" onclick="renewBook(${br.id}, false)">Renew</button>` : ""}
+              ${br.copy_id && (br.status === "ACTIVE" || br.status === "OVERDUE") ? ` <button class="btn btn-sm btn-light" onclick="reportLostCopy(${br.copy_id}, ${br.id}, false)">Lost</button>` : ""}
             </td>
           </tr>
         `
@@ -653,7 +947,12 @@ function renderCirculationLogicProof(logicEval) {
 async function runCirculation(endpoint) {
   const student_id = Number(document.getElementById("circ-student").value);
   const book_id = Number(document.getElementById("circ-book").value);
-  const res = await api("POST", endpoint, { student_id, book_id });
+  const copyVal = document.getElementById("circ-copy")?.value;
+  const payload = { student_id, book_id };
+  if (endpoint.includes("issue") && copyVal) {
+    payload.copy_id = Number(copyVal);
+  }
+  const res = await api("POST", endpoint, payload);
 
   const fb = document.getElementById("circ-feedback");
   fb.className = `alert ${res.success ? "alert-ok" : "alert-err"}`;
@@ -697,10 +996,12 @@ window.renewBook = async function (borrowing_id, fromStudentPortal = false) {
 // ADMIN CONSOLE & ANALYTICS DASHBOARD
 // =========================================================================
 async function loadAdminConsole() {
-  const [usersRes, auditRes, notifRes] = await Promise.all([
+  const [usersRes, auditRes, notifRes, schedRes, acqRes] = await Promise.all([
     api("GET", "/api/admin/users"),
     api("GET", "/api/audit-logs?limit=25"),
     api("GET", "/api/notifications"),
+    api("GET", "/api/scheduler/status"),
+    api("GET", "/api/acquisitions"),
   ]);
   const users = usersRes.users || [];
   const audits = auditRes.audit_logs || [];
@@ -757,7 +1058,82 @@ async function loadAdminConsole() {
         .join("")}</tbody>
     </table>
   `;
+
+  const schedBox = document.getElementById("admin-scheduler-status");
+  if (schedBox && schedRes) {
+    const runs = schedRes.recent_runs || [];
+    schedBox.innerHTML = `
+      <div class="alert alert-warn" style="margin-bottom:0.65rem;">
+        <strong>Cron:</strong> ${esc(schedRes.cron_schedule)} · <strong>Hold Expiry:</strong> ${schedRes.hold_expiry_hours}h ·
+        <strong>Worker:</strong> ${schedRes.scheduler_running ? "Active" : "Paused"}
+      </div>
+      ${
+        runs.length
+          ? `<div class="table-box"><table><thead><tr><th>Trigger</th><th>Summary</th><th>Time</th></tr></thead><tbody>${runs
+              .map((r) => `<tr><td><span class="pill pill-info">${esc(r.trigger_type)}</span></td><td class="small">${esc(r.summary)}</td><td class="small">${new Date(r.ran_at).toLocaleString()}</td></tr>`)
+              .join("")}</tbody></table></div>`
+          : `<div class="alert muted">No scheduled maintenance runs recorded yet.</div>`
+      }
+    `;
+  }
+
+  const budgetsTbl = document.getElementById("admin-budgets-table");
+  if (budgetsTbl && acqRes) {
+    const budgets = acqRes.budgets || [];
+    budgetsTbl.innerHTML = `
+      <table><thead><tr><th>Department</th><th>Allocated</th><th>Spent</th><th>Remaining</th></tr></thead>
+      <tbody>${budgets
+        .map((b) => `<tr><td><strong>${esc(b.department)}</strong></td><td>₹${b.allocated_inr}</td><td>₹${b.spent_inr}</td><td><span class="pill pill-ok">₹${b.remaining_inr}</span></td></tr>`)
+        .join("")}</tbody></table>
+    `;
+  }
+  const acqAdminTbl = document.getElementById("admin-acquisitions-table");
+  if (acqAdminTbl && acqRes) {
+    const reqs = acqRes.requests || [];
+    acqAdminTbl.innerHTML = reqs.length
+      ? `<table><thead><tr><th>Title / Dept</th><th>Cost</th><th>PO</th><th>Status</th><th>Update</th></tr></thead>
+        <tbody>${reqs
+          .map(
+            (r) => `<tr>
+              <td><strong>${esc(r.title)}</strong><div class="small muted">${esc(r.department)} · ${esc(r.requester)}</div></td>
+              <td>₹${r.estimated_cost_inr}</td>
+              <td>${r.po_number ? `<code>${esc(r.po_number)}</code>` : "—"}</td>
+              <td><span class="pill pill-info">${esc(r.status)}</span></td>
+              <td style="white-space:nowrap;">
+                ${r.status === "REQUESTED" ? `<button class="btn btn-sm btn-outline" type="button" onclick="adminUpdateAcq(${r.id}, 'APPROVED')">Approve</button>` : ""}
+                ${r.status === "APPROVED" ? `<button class="btn btn-sm btn-primary" type="button" onclick="adminUpdateAcq(${r.id}, 'ORDERED')">Place PO</button>` : ""}
+                ${r.status === "ORDERED" ? `<button class="btn btn-sm btn-light" type="button" onclick="adminUpdateAcq(${r.id}, 'RECEIVED')">Receive</button>` : ""}
+              </td>
+            </tr>`
+          )
+          .join("")}</tbody></table>`
+      : `<div class="alert muted">No acquisition requests yet.</div>`;
+  }
 }
+
+window.adminUpdateAcq = async function (reqId, nextStatus) {
+  const fb = document.getElementById("acq-feedback");
+  try {
+    const body = { status: nextStatus };
+    if (nextStatus === "ORDERED") {
+      body.vendor_name = "Academic Press India";
+      body.po_number = `PO-2026-${reqId}`;
+    }
+    const res = await api("PATCH", `/api/acquisitions/${reqId}`, body);
+    if (fb) {
+      fb.className = "alert alert-ok";
+      fb.textContent = res.message;
+      fb.classList.remove("hidden");
+    }
+    await loadAdminConsole();
+  } catch (err) {
+    if (fb) {
+      fb.className = "alert alert-err";
+      fb.textContent = err.message;
+      fb.classList.remove("hidden");
+    }
+  }
+};
 
 window.adminChangeRole = async function (userId, role) {
   const fb = document.getElementById("admin-feedback");
@@ -1995,19 +2371,125 @@ window.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  document.getElementById("btn-opac-search")?.addEventListener("click", () => {
+    loadPublicOpac(document.getElementById("opac-query")?.value || "");
+  });
+  document.getElementById("opac-query")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      loadPublicOpac(e.target.value);
+    }
+  });
+  loadPublicOpac("");
+
+  document.getElementById("circ-book")?.addEventListener("change", updateCirculationCopiesDropdown);
+
+  document.getElementById("btn-run-scheduler")?.addEventListener("click", async () => {
+    const fb = document.getElementById("scheduler-feedback");
+    const res = await api("POST", "/api/scheduler/run-now", {});
+    if (fb) {
+      fb.className = "alert alert-ok";
+      fb.textContent = res.summary;
+      fb.classList.remove("hidden");
+    }
+    await loadAdminConsole();
+  });
+
+  document.getElementById("btn-isbn-fetch")?.addEventListener("click", async () => {
+    const isbn = document.getElementById("new-bk-isbn")?.value.trim();
+    const st = document.getElementById("isbn-fetch-status");
+    if (!isbn) {
+      if (st) st.textContent = "Enter an ISBN first.";
+      return;
+    }
+    if (st) st.textContent = "Fetching metadata...";
+    try {
+      const meta = await api("GET", `/api/library/books/isbn-lookup/${encodeURIComponent(isbn)}`);
+      if (meta.found) {
+        document.getElementById("new-bk-title").value = meta.title || "";
+        document.getElementById("new-bk-author").value = meta.author || "";
+        if (document.getElementById("new-bk-publisher")) document.getElementById("new-bk-publisher").value = meta.publisher || "";
+        state.fetchedBookMeta = meta;
+        if (st) st.textContent = `Loaded from ${meta.source}!`;
+      } else {
+        if (st) st.textContent = meta.message || "No external match found.";
+      }
+    } catch (err) {
+      if (st) st.textContent = err.message;
+    }
+  });
+
+  document.getElementById("btn-book-seat")?.addEventListener("click", async () => {
+    const fb = document.getElementById("stu-seat-feedback");
+    try {
+      const res = await api("POST", "/api/spaces/book", {
+        seat_id: Number(document.getElementById("stu-seat-select").value),
+        booking_date: document.getElementById("stu-seat-date").value || new Date().toISOString().slice(0, 10),
+        slot: document.getElementById("stu-seat-slot").value,
+      });
+      if (fb) {
+        fb.className = "alert alert-ok";
+        fb.textContent = res.message;
+        fb.classList.remove("hidden");
+      }
+      await loadStudentEnterpriseModules();
+    } catch (err) {
+      if (fb) {
+        fb.className = "alert alert-err";
+        fb.textContent = err.message;
+        fb.classList.remove("hidden");
+      }
+    }
+  });
+
+  document.getElementById("stu-acq-form")?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const fb = document.getElementById("stu-acq-feedback");
+    try {
+      const res = await api("POST", "/api/acquisitions/request", {
+        title: document.getElementById("stu-acq-title").value.trim(),
+        author: document.getElementById("stu-acq-author").value.trim(),
+        isbn: document.getElementById("stu-acq-isbn").value.trim() || null,
+        department: document.getElementById("stu-acq-dept").value.trim(),
+        estimated_cost_inr: Number(document.getElementById("stu-acq-cost").value || 750),
+      });
+      if (fb) {
+        fb.className = "alert alert-ok";
+        fb.textContent = res.message;
+        fb.classList.remove("hidden");
+      }
+      e.target.reset();
+      await loadStudentEnterpriseModules();
+    } catch (err) {
+      if (fb) {
+        fb.className = "alert alert-err";
+        fb.textContent = err.message;
+        fb.classList.remove("hidden");
+      }
+    }
+  });
+
   document.getElementById("add-book-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const fb = document.getElementById("circ-feedback");
     try {
+      const eres = document.getElementById("new-bk-eresource")?.value.trim() || null;
       const res = await api("POST", "/api/library/books", {
         isbn: document.getElementById("new-bk-isbn").value,
         title: document.getElementById("new-bk-title").value,
         author: document.getElementById("new-bk-author").value,
+        publisher: document.getElementById("new-bk-publisher")?.value.trim() || null,
         category_code: document.getElementById("new-bk-cat").value,
         total_copies: Number(document.getElementById("new-bk-copies").value),
         demand_score: Number(document.getElementById("new-bk-demand").value),
         priority_level: document.getElementById("new-bk-prio").value,
+        replacement_cost: Number(document.getElementById("new-bk-cost")?.value || 550),
+        eresource_url: eres,
+        eresource_format: eres ? "PDF" : null,
+        cover_url: state.fetchedBookMeta?.cover_url || null,
+        summary: state.fetchedBookMeta?.summary || null,
       });
+      state.fetchedBookMeta = null;
       state.overview = res.overview;
       renderOverview(res.overview);
       fb.className = "alert alert-ok";

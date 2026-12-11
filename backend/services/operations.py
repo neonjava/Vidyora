@@ -15,7 +15,7 @@ from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
-from backend.database import Book, Borrowing, Category, EmailNotification, Student, User
+from backend.database import Book, BookCopy, Borrowing, Category, EmailNotification, Student, User, create_book_copies_for_book
 from backend.services.circulation import issue_book_service, record_audit, return_book_service
 
 settings = get_settings()
@@ -32,22 +32,44 @@ def generate_qr_svg(payload: str) -> str:
     return buf.getvalue().decode("utf-8")
 
 
-def _resolve_book(db: Session, code: str) -> Optional[Book]:
+def _resolve_book_or_copy(db: Session, code: str) -> tuple[Optional[Book], Optional[BookCopy]]:
     raw = code.strip()
+    if raw.upper().startswith("LIB-COPY:"):
+        parts = raw.split(":", 3)
+        if len(parts) >= 2 and parts[1].isdigit():
+            cp = db.query(BookCopy).filter(BookCopy.id == int(parts[1])).first()
+            if cp:
+                return cp.book, cp
+        if len(parts) >= 3:
+            cp = db.query(BookCopy).filter(BookCopy.accession_number.ilike(parts[2])).first()
+            if cp:
+                return cp.book, cp
+
+    cp = (
+        db.query(BookCopy)
+        .filter((BookCopy.accession_number.ilike(raw)) | (BookCopy.barcode_id.ilike(raw)))
+        .first()
+    )
+    if cp:
+        return cp.book, cp
+
     if raw.upper().startswith("LIB-BOOK:"):
         parts = raw.split(":", 2)
         if len(parts) >= 2 and parts[1].isdigit():
             bk = db.query(Book).filter(Book.id == int(parts[1])).first()
             if bk:
-                return bk
+                return bk, None
         if len(parts) == 3:
-            return db.query(Book).filter(Book.isbn == parts[2]).first()
+            bk = db.query(Book).filter(Book.isbn == parts[2]).first()
+            if bk:
+                return bk, None
+
     bk = db.query(Book).filter(Book.isbn == raw).first()
     if bk:
-        return bk
+        return bk, None
     if raw.isdigit():
-        return db.query(Book).filter(Book.id == int(raw)).first()
-    return None
+        return db.query(Book).filter(Book.id == int(raw)).first(), None
+    return None, None
 
 
 def _resolve_student(db: Session, student_code: str) -> Optional[Student]:
@@ -73,25 +95,26 @@ def process_qr_scan(
     student_code: Optional[str] = None,
     actor: Optional[User] = None,
 ) -> Dict[str, Any]:
-    """Perform smart QR/Barcode Check-Out (issue) or Check-In (return)."""
-    book = _resolve_book(db, code)
+    """Perform copy-aware QR/Barcode Check-Out (issue) or Check-In (return)."""
+    book, copy = _resolve_book_or_copy(db, code)
     if not book:
-        raise HTTPException(status_code=404, detail=f"No book matched QR/Barcode '{code}'")
+        raise HTTPException(status_code=404, detail=f"No book or copy matched QR/Barcode '{code}'")
 
     student = _resolve_student(db, student_code) if student_code and student_code.strip() else None
     if student_code and student_code.strip() and not student:
         raise HTTPException(status_code=404, detail=f"No student matched card/USN '{student_code}'")
 
     if student:
-        active_loan = (
-            db.query(Borrowing)
-            .filter(
-                Borrowing.student_id == student.id,
-                Borrowing.book_id == book.id,
-                Borrowing.status.in_(["ACTIVE", "OVERDUE"]),
-            )
-            .first()
+        loan_q = db.query(Borrowing).filter(
+            Borrowing.student_id == student.id,
+            Borrowing.book_id == book.id,
+            Borrowing.status.in_(["ACTIVE", "OVERDUE"]),
         )
+        if copy:
+            active_loan = loan_q.filter(Borrowing.copy_id == copy.id).first() or loan_q.first()
+        else:
+            active_loan = loan_q.first()
+
         if active_loan:
             res = return_book_service(db, active_loan.id, actor=actor)
             return {
@@ -100,7 +123,7 @@ def process_qr_scan(
                 "student_usn": student.usn,
                 **res,
             }
-        res = issue_book_service(db, student.id, book.id, actor=actor)
+        res = issue_book_service(db, student.id, book.id, actor=actor, copy_id=copy.id if copy else None)
         return {
             "operation": "CHECK_OUT",
             "book_title": book.title,
@@ -108,13 +131,9 @@ def process_qr_scan(
             **res,
         }
 
-    # Book-only scan -> check in oldest active loan if any
-    active_loan = (
-        db.query(Borrowing)
-        .filter(Borrowing.book_id == book.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
-        .order_by(Borrowing.id.asc())
-        .first()
-    )
+    # Book/Copy scan without student card -> check in active loan for exact copy or oldest loan
+    loan_q = db.query(Borrowing).filter(Borrowing.book_id == book.id, Borrowing.status.in_(["ACTIVE", "OVERDUE"]))
+    active_loan = (loan_q.filter(Borrowing.copy_id == copy.id).first() if copy else None) or loan_q.order_by(Borrowing.id.asc()).first()
     if active_loan:
         res = return_book_service(db, active_loan.id, actor=actor)
         return {"operation": "CHECK_IN", "book_title": book.title, **res}
@@ -265,6 +284,8 @@ def import_books_from_csv(db: Session, csv_text: str, actor: Optional[User] = No
             priority_level=prio,
         )
         db.add(bk)
+        db.flush()
+        create_book_copies_for_book(db, bk, total_copies, issued_count=0)
         existing_isbns.add(isbn)
         imported.append({"isbn": isbn, "title": title, "category_code": cat.code, "total_copies": total_copies})
 

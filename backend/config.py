@@ -28,12 +28,18 @@ class Settings:
 
         self.jwt_secret_key: str = os.getenv("JWT_SECRET_KEY", "gmu-ue25cs2301-dev-secret-key-change-in-prod-2026")
         self.jwt_algorithm: str = os.getenv("JWT_ALGORITHM", "HS256")
-        self.access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "480"))
+        self.access_token_expire_minutes: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+        self.refresh_token_expire_days: int = int(os.getenv("REFRESH_TOKEN_EXPIRE_DAYS", "7"))
 
         self.loan_days: int = int(os.getenv("LOAN_DAYS", "14"))
         self.renewal_days: int = int(os.getenv("RENEWAL_DAYS", "7"))
         self.max_renewals: int = int(os.getenv("MAX_RENEWALS", "2"))
         self.fine_per_day_inr: float = float(os.getenv("FINE_PER_DAY_INR", "10.0"))
+        self.hold_expiry_hours: int = int(os.getenv("HOLD_EXPIRY_HOURS", "48"))
+
+        self.payment_webhook_secret: str = os.getenv("PAYMENT_WEBHOOK_SECRET", "gmu-webhook-secret-test-2026")
+        self.scheduler_enabled: bool = os.getenv("SCHEDULER_ENABLED", "true").lower() == "true"
+        self.rate_limit_enabled: bool = os.getenv("RATE_LIMIT_ENABLED", "true").lower() == "true"
 
         self.smtp_host: str = os.getenv("SMTP_HOST", "")
         self.smtp_port: int = int(os.getenv("SMTP_PORT", "587"))
