@@ -168,7 +168,8 @@ function drawBowl(time) {
     if (Math.abs(p.x - x0) > span || Math.abs(p.y - y0) > span) break;
     path.push([p.x - x0, p.y - y0]);
   }
-  const t = Math.min(path.length - 1, ((time - view.ball) / 280) % (path.length + 6));
+  // an infinite time means "no animation": show where the ball ends up
+  const t = Number.isFinite(time) ? Math.min(path.length - 1, ((time - view.ball) / 280) % (path.length + 6)) : path.length - 1;
   const k = Math.max(0, Math.floor(t)), part = Math.max(0, t - k);
   const from = path[k], to = path[Math.min(k + 1, path.length - 1)];
   const here = [from[0] + (to[0] - from[0]) * part, from[1] + (to[1] - from[1]) * part];
